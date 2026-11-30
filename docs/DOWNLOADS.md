@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Mac | 现有 DMG 使用旧本机模式；云同步客户端提供源码 | Apple Silicon、macOS 14 及以上 | [现有 DMG](https://github.com/TobyChain/noteone/releases/tag/v0.2.4)、[源码构建](../apple/README.md) |
 | iPhone、iPad | 云同步客户端提供源码；公开安装待苹果签名 | iOS 17 及以上 | [Xcode 工程与构建说明](../apple/README.md) |
-| 安卓手机、平板 | 云同步签名 APK 已生成；下载入口待发布 | Android 7.0 及以上 | 发布后通过 GitHub Releases 下载同一 APK |
+| 安卓手机、平板 | 云同步签名 APK 可下载 | Android 7.0 及以上 | [下载 APK](https://github.com/TobyChain/noteone/releases/download/v0.2.6-preview.1/NoteOne-android.apk) |
 
 ## Mac
 
@@ -49,15 +49,21 @@ TestFlight 是苹果的测试分发服务。公开邀请链接就绪后，GitHub
 
 APK 是安卓安装包。手机和平板使用同一安装包，平板布局支持横屏与分屏。KPad2 通过通用 Android 接口适配，要求系统为 Android 7.0 及以上；该型号的具体硬件与系统版本尚待实机验证。
 
-发布后按以下方式安装。
+云同步预览版为 [v0.2.6-preview.1](https://github.com/TobyChain/noteone/releases/tag/v0.2.6-preview.1)，安卓应用版本为 `0.1.0`。
 
-1. 打开 GitHub Releases，下载签名 APK 与同版本校验文件。
+1. 下载本版本的 [签名 APK](https://github.com/TobyChain/noteone/releases/download/v0.2.6-preview.1/NoteOne-android.apk) 与 [校验文件](https://github.com/TobyChain/noteone/releases/download/v0.2.6-preview.1/NoteOne-v0.2.6-preview.1.sha256)。
 2. 按系统提示授权安装应用。
 3. 安装后登录云账号，首次联网获取资料。
 
 后续覆盖安装沿用同一应用签名。离线编辑随应用重启保留，联网后同步到同一账号的其他设备。
 
-源码与受限资源构建方法见 [安卓客户端说明](../android/README.md)。官方云域名的连接配置额外包含公开的 ISRG Root X1 根证书，兼容旧版安卓的系统证书库，并保留系统证书与域名校验。
+在电脑校验下载文件时，把 APK 与校验文件放在同一目录执行：
+
+```bash
+shasum -a 256 -c NoteOne-v0.2.6-preview.1.sha256
+```
+
+仓库也保存 [同版本校验文件](checksums/NoteOne-v0.2.6-preview.1.sha256)。源码构建方法见 [安卓客户端说明](../android/README.md)。
 
 ## 发布内容
 

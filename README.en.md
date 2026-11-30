@@ -62,9 +62,9 @@ See [Architecture](docs/ARCHITECTURE.md) for the detailed design.
 
 | Platform | Current status | Download |
 |---|---|---|
-| macOS | Existing installers available; cloud upgrade under validation | [GitHub Releases](https://github.com/TobyChain/noteone/releases/latest) |
+| macOS | Existing DMGs use local mode; the cloud client is available as source | [Existing DMG](https://github.com/TobyChain/noteone/releases/tag/v0.2.4), [Source build](apple/README.md) |
 | iPhone and iPad | Cloud source and simulator support implemented; public installation requires signing | Source build; TestFlight link pending |
-| Android phones and tablets | Signed APK built; production device validation underway | Installer publication follows validation |
+| Android phones and tablets | Signed cloud APK available for Android 7.0 and later | [Download APK](https://github.com/TobyChain/noteone/releases/download/v0.2.6-preview.1/NoteOne-android.apk) |
 
 See [Download instructions](docs/DOWNLOADS.md) for installation, checksums, and platform availability.
 
@@ -74,7 +74,7 @@ See [Download instructions](docs/DOWNLOADS.md) for installation, checksums, and 
 - macOS 14 or newer
 - Xcode 16, Swift 6, and XcodeGen when building from source
 
-### Install with Homebrew
+### Install the Existing Local Version with Homebrew
 
 ```bash
 brew tap TobyChain/tap https://github.com/TobyChain/homebrew-tap.git
@@ -98,7 +98,7 @@ brew uninstall --cask noteone
 
 Uninstalling does not remove data from `~/Library/Application Support/NoteOne`.
 
-### Install from DMG
+### Install the Existing Local Version from DMG
 
 Download the latest `NoteOne.dmg` from [GitHub Releases](https://github.com/TobyChain/noteone/releases) and drag the app into Applications. Updating replaces only the app bundle; it does not overwrite the external data directory.
 

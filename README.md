@@ -62,9 +62,9 @@ App 启动后恢复云账号并读取本机缓存。启动、回到前台、恢�
 
 | 平台 | 当前状态 | 下载入口 |
 |---|---|---|
-| macOS | 现有安装包可下载，云端升级正在验收 | [GitHub Releases](https://github.com/TobyChain/noteone/releases/latest) |
+| macOS | 现有 DMG 使用本机模式，云同步版提供源码 | [现有 DMG](https://github.com/TobyChain/noteone/releases/tag/v0.2.4)、[源码构建](apple/README.md) |
 | iPhone、iPad | 云端源码与模拟器运行已实现，公开安装待签名 | 源码构建，TestFlight 入口待发布 |
-| 安卓手机、平板 | 签名 APK 已构建，生产设备验证进行中 | 完成验收后发布安装包 |
+| 安卓手机、平板 | 云同步签名 APK 可下载，支持 Android 7.0 及以上 | [下载 APK](https://github.com/TobyChain/noteone/releases/download/v0.2.6-preview.1/NoteOne-android.apk) |
 
 安装方法、版本校验与各平台状态见 [下载说明](docs/DOWNLOADS.md)。
 
@@ -74,7 +74,7 @@ App 启动后恢复云账号并读取本机缓存。启动、回到前台、恢�
 - macOS 14 或更高版本
 - 使用源码构建时需要 Xcode 16、Swift 6 和 XcodeGen
 
-### Homebrew 安装（推荐）
+### 现有本机版本的 Homebrew 安装
 
 ```bash
 brew tap TobyChain/tap https://github.com/TobyChain/homebrew-tap.git
@@ -98,7 +98,7 @@ brew uninstall --cask noteone
 
 卸载不会自动删除 `~/Library/Application Support/NoteOne` 中的数据。
 
-### DMG 安装
+### 现有本机版本的 DMG 安装
 
 从 [GitHub Releases](https://github.com/TobyChain/noteone/releases) 下载最新 `NoteOne.dmg`，将应用拖入 Applications。更新只替换应用本体，不会覆盖应用外的数据目录。
 
