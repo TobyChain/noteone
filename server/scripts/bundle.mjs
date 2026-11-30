@@ -39,6 +39,19 @@ await build({
   logLevel: "info",
 });
 
+await build({
+  entryPoints: [join(ROOT, "src/cloud-mcp.ts")],
+  outfile: join(OUT, "cloud-mcp.mjs"),
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node20",
+  banner: {
+    js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+  },
+  logLevel: "info",
+});
+
 // PGlite (WASM + extension tarballs) must stay as real packages on disk.
 for (const pkg of ["@electric-sql/pglite", "@electric-sql/pglite-pgvector"]) {
   cpSync(join(ROOT, "node_modules", pkg), join(OUT, "node_modules", pkg), { recursive: true });

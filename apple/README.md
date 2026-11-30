@@ -30,7 +30,8 @@ xcodebuild -project NoteOne.xcodeproj -scheme NoteOne_macOS -configuration Debug
 
 # iOS
 xcodebuild -project NoteOne.xcodeproj -scheme NoteOne_iOS -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' build
+  -destination 'generic/platform=iOS Simulator' -jobs 2 \
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
 
 # 单元测试
 xcodebuild test -project NoteOne.xcodeproj -scheme NoteOne_macOS \
@@ -41,9 +42,14 @@ xcodebuild test -project NoteOne.xcodeproj -scheme NoteOne_iOS \
 
 ## 配置
 
-- DEBUG 默认连 `http://localhost:3000`，Release 默认连 `https://api.noteone.app`
-- 在「设置 → 服务器」可修改 baseURL
-- DEBUG 登录页提供"开发者快速登录"按钮（需后端 `ENABLE_DEV_LOGIN=true`）
+- iOS 模拟器使用本机临时签名，并嵌入模拟器专用应用标识与 Keychain 访问组；苹果真机分发仍需要对应的开发者签名配置。
+
+- 所有构建默认连接 `https://benyg7877.cc`，复用网页云账号登录与注册。登录页的「云服务器」支持 HTTPS 地址及显式 localhost 开发服务。
+- 令牌按服务地址与用户 ID 存入 Keychain；账号资料、编辑队列和缓存按同一身份分区。
+- 笔记与待办先原子保存到 `Application Support/NoteOne/cloud/<账号哈希>/repository.json`，再通过 [同步契约](../docs/SYNC-PROTOCOL.md) 上传；已发送操作保持编号与内容，冲突进入「同步草稿」。
+- macOS 云模式启动时直接打开账号缓存。旧版本本机资料保留在原目录，设置提供目录入口和 ZIP 备份导入。
+- iPhone/iPad 应用内嵌系统分享扩展，捕获绑定分享时账号，图片保留到上传与笔记同步分别确认。
+- 「清除缓存」保留云端账号，存在待传编辑或草稿时要求先处理；「删除云账号」使用独立确认操作。
 - macOS 全局快捷键（默认 Cmd+Shift+O 弹出“记一条”窗口）本身无需辅助功能权限；普通启动不会请求跨 App 数据权限。自动获取其他 App 的选中文本或浏览器页面信息必须由用户在设置中主动开启
 
 ## 工程结构
@@ -54,7 +60,7 @@ apple/
 │   ├── Sources/
 │   │   ├── NoteOneApp.swift        # App 入口
 │   │   ├── Models/                 # 数据模型（Note/Tag/ChatMessage/NewLoreModels 等）
-│   │   ├── Services/               # APIClient/AuthService/SyncQueue 等
+│   │   ├── Services/               # APIClient/AuthService/CloudRepository/SyncQueue 等
 │   │   ├── Views/                  # 主视图（MainSplitView/MainSidebar/NottyView/NoteListView/...）
 │   │   └── Theme/                  # 配色 + Design Tokens
 │   ├── Resources/Assets.xcassets   # 图标资源

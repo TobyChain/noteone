@@ -105,6 +105,9 @@ struct MainSplitView: View {
                 startPollingIfNeeded()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudDataChanged)) { _ in
+            Task { await refreshNotes() }
+        }
         .sheet(isPresented: $showMCPInstall) {
             MCPInstallView()
                 .environmentObject(localSession)
@@ -309,6 +312,10 @@ struct MainSplitView: View {
             UnifiedSettingsView()
         case .farView:
             FarViewView()
+        case .todos:
+            TodoListView()
+        case .conflicts:
+            ConflictDraftsView()
         case .empty:
             emptyPlaceholder(L("从左侧选择笔记", "Select a note from the left"))
         }
@@ -340,7 +347,6 @@ struct MainSplitView: View {
     // MARK: - Initial load + refresh
 
     private func initialLoad() async {
-        await seedExampleContent()
         async let n: () = refreshNotes()
         async let a: () = loadNewLoreReports()
         _ = await (n, a)
@@ -350,24 +356,6 @@ struct MainSplitView: View {
             newloreRunStatus = status
             if status.isRunning { startNewLorePolling() }
         } catch {}
-    }
-
-    /// Seed a note only for an empty store and persist the decision without probing user folders.
-    private func seedExampleContent() async {
-        let seedNoteCreatedKey = "seedExampleNoteCreated"
-        guard !UserDefaults.standard.bool(forKey: seedNoteCreatedKey) else { return }
-
-        do {
-            let stats = try await APIClient.shared.getStats()
-            if stats.totalNotes == 0 {
-                _ = try await APIClient.shared.createNote(
-                    CreateNoteRequest(content: "这是壹识的往事模块，用于收藏和管理你的笔记。\n\n你可以通过全局快捷键（默认 Cmd+Shift+O）或 iOS 分享扩展随手记录所见所闻，闹闹会自动为你打标、摘要和向量化。\n\n\"问渠那得清如许？为有源头活水来。\"")
-                )
-            }
-            UserDefaults.standard.set(true, forKey: seedNoteCreatedKey)
-        } catch {
-            // Leave the flag unset so a transient local-server failure can retry next launch.
-        }
     }
 
     private func loadNewLoreReports() async {

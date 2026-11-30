@@ -23,11 +23,18 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.noteone.app
-        MARKETING_VERSION: "0.2.5"
+        MARKETING_VERSION: "0.2.6"
         CURRENT_PROJECT_VERSION: "8"
+        "TARGETED_DEVICE_FAMILY[sdk=iphone*]": "1,2"
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": NoteOne/NoteOne.entitlements
-        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": NoteOne/NoteOne.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": NoteOne/NoteOne-simulator.entitlements
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": YES
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": NoteOne/NoteOne-macOS.entitlements
+    dependencies:
+      - target: NoteOneShareExtension
+        embed: true
+        platformFilter: iOS
     info:
       path: NoteOne/Info.plist
       properties:
@@ -75,7 +82,13 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.noteone.app.share
+        MARKETING_VERSION: "0.2.6"
+        CURRENT_PROJECT_VERSION: "8"
+        APPLICATION_EXTENSION_API_ONLY: YES
         CODE_SIGN_ENTITLEMENTS: NoteOneShareExtension/ShareExtension.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": NoteOneShareExtension/ShareExtension-simulator.entitlements
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": YES
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
     entitlements:
       path: NoteOneShareExtension/ShareExtension.entitlements
       properties:
@@ -84,9 +97,17 @@ targets:
     info:
       path: NoteOneShareExtension/Info.plist
       properties:
+        CFBundleDisplayName: 保存到壹识
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 1
 
   NoteOneTests_macOS:
     type: bundle.unit-test

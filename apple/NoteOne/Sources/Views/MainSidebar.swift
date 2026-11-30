@@ -1,7 +1,4 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 enum SidebarSelection: Hashable {
     case note(String)
@@ -10,6 +7,8 @@ enum SidebarSelection: Hashable {
     case newloreReport(String)
     case newloreConfig
     case farView
+    case todos
+    case conflicts
     case empty
 }
 
@@ -198,6 +197,9 @@ struct MainSidebar: View {
             .padding(.top, DG.sp8)
             .padding(.bottom, DG.sp4)
 
+            navigationButton(title: L("待办", "Todos"), icon: "checklist", destination: .todos)
+            navigationButton(title: L("同步草稿", "Sync Drafts"), icon: "doc.on.doc", destination: .conflicts)
+
             Divider()
                 .padding(.horizontal, DG.sp8)
 
@@ -338,6 +340,26 @@ struct MainSidebar: View {
         return date
     }
 
+    /// Keep standalone cloud sections alongside the existing modules.
+    private func navigationButton(title: String, icon: String, destination: SidebarSelection) -> some View {
+        Button { selection = destination } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.bold())
+                .foregroundStyle(Color.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DG.sp12)
+                .padding(.vertical, DG.sp8)
+                .background(
+                    RoundedRectangle(cornerRadius: DG.r8)
+                        .fill(selection == destination ? Color.accent.opacity(0.12) : Color.canvasSecondary.opacity(0.5))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: DG.r8))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, DG.sp8)
+        .padding(.bottom, DG.sp4)
+    }
+
     // MARK: - Module Header
 
     @ViewBuilder
@@ -474,19 +496,6 @@ private struct NewLoreReportRow: View {
         .onTapGesture { onTap() }
         .padding(.horizontal, DG.sp4)
         .contextMenu {
-            #if os(macOS)
-            Button {
-                Task {
-                    do {
-                        let path = try await APIClient.shared.getNewLoreReportPath(date: report.date)
-                        let url = URL(fileURLWithPath: path)
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
-                    } catch {}
-                }
-            } label: {
-                Label(L("在 Finder 中显示", "Show in Finder"), systemImage: "folder")
-            }
-            #endif
             Button(role: .destructive) {
                 onDelete()
             } label: {

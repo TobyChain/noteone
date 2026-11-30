@@ -6,9 +6,9 @@
 
 **Capture once. Reuse it from any AI, with provenance intact.**
 
-NoteOne is a local-first personal context library for AI. It captures text, links, and images on macOS and iOS; preserves the original material, author, source, and time; creates summaries, tags, and semantic indexes; and makes the result available through in-app search, Notty, and MCP.
+NoteOne is a local-first personal context library for AI. The source clients support Mac, iPhone, iPad, and Android phones and tablets through a shared cloud account. They preserve original material and provenance, support offline edits, and make notes available through search, the in-app assistant, and MCP.
 
-The macOS package embeds its Node.js service and PGlite database, so it needs no separate backend. NoteOne does not bundle an LLM: notes remain usable without an API key, while AI-dependent steps are explicitly skipped.
+Clients connect to `https://benyg7877.cc` by default. Apple clients save atomic snapshots per account; Android uses Room. Local edits and pending operations are persisted together. The cloud service manages accounts, files, and AI jobs. See [Download instructions](docs/DOWNLOADS.md) for availability of published installers and the source version.
 
 ## Introduction
 
@@ -37,13 +37,12 @@ The product follows one primary workflow:
 ## How It Works
 
 ```text
-                         NoteOne client (SwiftUI)
-          Today · Library · Capture · Search · More · Context Assistant
-                                  │
-                         localhost HTTP + JWT
-                                  │
-                  Embedded Express 5 + TypeScript service
-       notes · tags · search · chat · reports · scheduler · MCP
+                 Apple SwiftUI / Android Compose clients
+                                  ↕
+                   Local cache, outbox, and conflict drafts
+                                  ↕ HTTPS
+                    Express 5 + TypeScript cloud service
+              Notes, todos, tags, chat, reports, settings, files
                      │                         │
           Async AI organization          NewLore five-module pipeline
        fetch → summarize → tag → embed   arXiv · GitHub · official · blog · conference
@@ -53,7 +52,7 @@ The product follows one primary workflow:
                   PGlite (embedded) / PostgreSQL 16
 ```
 
-The macOS app starts the embedded service and calls `/auth/local` to create or reuse one local data owner. Desktop data lives in PGlite under `~/Library/Application Support/NoteOne`; development and self-hosted deployments can use PostgreSQL 16 with pgvector.
+The app restores the cloud account and reads its local cache on startup. Startup, foreground activation, network recovery, and manual sync submit pending edits and pull changes. The server checks entity versions, replays operation results, and propagates deletions. Conflicts retain a local draft. Existing desktop PGlite data remains available for ZIP import into a cloud account. See [Cloud usage](docs/CLOUD.md).
 
 See [Architecture](docs/ARCHITECTURE.md) for the detailed design.
 
@@ -63,11 +62,11 @@ See [Architecture](docs/ARCHITECTURE.md) for the detailed design.
 
 | Platform | Current status | Download |
 |---|---|---|
-| macOS | Installers available | [GitHub Releases](https://github.com/TobyChain/noteone/releases/latest) |
-| iPhone and iPad | Public installation planned | TestFlight link pending |
-| Android phones and tablets | Native support planned | Signed APK pending |
+| macOS | Existing installers available; cloud upgrade under validation | [GitHub Releases](https://github.com/TobyChain/noteone/releases/latest) |
+| iPhone and iPad | Cloud source and simulator support implemented; public installation requires signing | Source build; TestFlight link pending |
+| Android phones and tablets | Signed APK built; production device validation underway | Installer publication follows validation |
 
-See [Download instructions](docs/DOWNLOADS.md) for installation, checksums, and platform availability. Full cross-device cloud sync is planned for a future release.
+See [Download instructions](docs/DOWNLOADS.md) for installation, checksums, and platform availability.
 
 ### macOS Requirements
 
@@ -123,32 +122,14 @@ Use **Settings → NewLore** to choose enabled modules and configure arXiv categ
 
 ### Connect through MCP
 
-The macOS settings page can install MCP configuration for Claude Code or Cursor. Manual example:
+After signing in to a cloud account, open the MCP installation page in macOS settings and choose Claude Code or Cursor. The generated configuration contains the cloud server address and Keychain lookup metadata. Each tool call reads the account credentials from Keychain and accesses that account's cloud data. See [Cloud usage](docs/CLOUD.md).
 
-```jsonc
-{
-  "mcpServers": {
-    "noteone": {
-      "command": "npx",
-      "args": ["tsx", "src/mcp.ts"],
-      "cwd": "/path/to/noteone/server",
-      "env": {
-        "DATABASE_URL": "postgresql://...",
-        "QWEN_API_KEY": "...",
-        "QWEN_BASE_URL": "...",
-        "QWEN_MODEL": "..."
-      }
-    }
-  }
-}
-```
-
-The server exposes `list_notes`, `get_note`, `create_note`, `update_note`, `delete_note`, `restore_note`, `search_notes`, and `list_tags`. `create_note` accepts `source_app` and automatically applies `#prompt` and `#{app}` tags.
+The server exposes `list_notes`, `get_note`, `create_note`, `update_note`, `delete_note`, `restore_note`, `search_notes`, and `list_tags`. Tool changes also sync to clients signed in to the same account.
 
 ## Storage and Security
 
-- The embedded service binds to `127.0.0.1`; the app uses an internal JWT for localhost API calls.
-- Binding `HOST` to a non-loopback address requires a `NOTEONE_ACCESS_TOKEN` of at least 16 characters.
+- Clients connect to the cloud service over HTTPS, with device credentials protected by the system credential store.
+- Local caches, pending edits, and conflict drafts are partitioned by server and account. Signing out preserves pending edits.
 - Link fetching blocks private, loopback, CGNAT, link-local, and cloud-metadata addresses.
 - Uploads use UUID filenames, an extension allowlist, and path-traversal checks.
 - Notty exposes structured local file operations rather than a general shell, with resolved paths restricted to `~/Documents`, `~/Desktop`, and `~/Downloads`.

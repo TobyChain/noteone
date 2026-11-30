@@ -17,11 +17,22 @@ struct NoteOneApp: App {
         AppTheme(rawValue: selectedTheme) ?? .system
     }
 
+    /// Moves captured drafts into the outbox, syncs it, and releases confirmed captures.
     private func syncPending() async {
-        guard localSession.state == .ready else { return }
-        let synced = await SyncQueue.shared.flush()
-        syncStatus = await SyncQueue.shared.status()
-        if synced > 0 {
+        guard localSession.state == .ready, let userId = localSession.user?.id else { return }
+        let sessionID = localSession.sessionID
+        await SyncQueue.shared.activate(server: localSession.server, userId: userId)
+        guard localSession.state == .ready, localSession.sessionID == sessionID else { return }
+        await SyncQueue.shared.warmUp()
+        _ = await SyncQueue.shared.flush()
+        guard localSession.state == .ready, localSession.sessionID == sessionID else { return }
+        let editsSynced = await CloudRepository.shared.synchronize()
+        guard localSession.state == .ready, localSession.sessionID == sessionID else { return }
+        let capturesSynced = await SyncQueue.shared.flush()
+        let status = await localSession.currentSyncStatus()
+        guard localSession.state == .ready, localSession.sessionID == sessionID else { return }
+        syncStatus = status
+        if editsSynced + capturesSynced > 0 {
             await MainActor.run {
                 NotificationCenter.default.post(name: .noteCreated, object: nil)
             }
@@ -31,7 +42,7 @@ struct NoteOneApp: App {
     #if os(macOS)
     /// Check GitHub Releases once at launch; only surface the alert when a newer build exists.
     private func checkForAppUpdate() async {
-        // Delay so it doesn't race with server startup.
+        // Let the initial account cache open before displaying update information.
         try? await Task.sleep(for: .seconds(10))
         if let info = try? await UpdateChecker.shared.checkForUpdate() {
             await MainActor.run {
@@ -44,21 +55,25 @@ struct NoteOneApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
+            VStack(spacing: 0) {
                 switch localSession.state {
                 case .ready:
                     ContentView()
                         .environmentObject(localSession)
+                        .id(localSession.sessionID)
+                case .signedOut:
+                    CloudLoginView()
+                        .environmentObject(localSession)
                 case .starting:
                     VStack(spacing: 12) {
                         ProgressView()
-                        Text(L("正在打开本地数据…", "Opening local data…"))
+                        Text(L("正在恢复云账号…", "Restoring your cloud account…"))
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .failed(let message):
                     ContentUnavailableView {
-                        Label(L("无法启动壹识", "NoteOne Could Not Start"), systemImage: "exclamationmark.triangle")
+                        Label(L("无法打开账号缓存", "Account Cache Unavailable"), systemImage: "exclamationmark.triangle")
                     } description: {
                         Text(message)
                     } actions: {
@@ -66,24 +81,37 @@ struct NoteOneApp: App {
                             Task { await bootstrap() }
                         }
                         .buttonStyle(.borderedProminent)
+                        Button(L("重新登录", "Sign In Again")) {
+                            Task { await localSession.signOut() }
+                        }
                     }
                 }
-                if let syncStatus, syncStatus.pendingCount > 0 {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(Color.accent)
-                    Text(L("待同步 \(syncStatus.pendingCount) 条", "\(syncStatus.pendingCount) pending sync"))
+                if localSession.state == .ready, let syncStatus,
+                   syncStatus.pendingCount > 0 || syncStatus.lastError != nil {
+                    HStack(spacing: 8) {
+                        Image(systemName: syncStatus.lastError == nil ? "arrow.triangle.2.circlepath" : "wifi.exclamationmark")
+                            .foregroundStyle(Color.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            if syncStatus.pendingCount > 0 {
+                                Text(L("待同步 \(syncStatus.pendingCount) 条", "\(syncStatus.pendingCount) pending sync"))
+                            }
+                            if let error = syncStatus.lastError {
+                                Text(error)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
                         .font(.caption)
-                    Spacer()
-                    Button(L("立即同步", "Sync Now")) {
-                        Task { await syncPending() }
+                        Spacer()
+                        Button(L("立即同步", "Sync Now")) {
+                            Task { await syncPending() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color.accent.opacity(0.08))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.accent.opacity(0.08))
                 }
             }
             .applyTheme(theme)
@@ -98,14 +126,45 @@ struct NoteOneApp: App {
             .task {
                 guard !didStartBootstrap else { return }
                 didStartBootstrap = true
+                await bootstrap()
+            }
+            .task(id: localSession.sessionID) {
+                guard localSession.state == .ready else { return }
                 #if os(macOS)
                 hotkeyManager.register()
                 #endif
-                await bootstrap()
+                await syncPending()
+                while !Task.isCancelled, localSession.state == .ready {
+                    do { try await Task.sleep(for: .seconds(30)) }
+                    catch { return }
+                    await syncPending()
+                }
+            }
+            .onChange(of: localSession.state) { _, state in
+                guard state != .ready else { return }
+                syncStatus = nil
+                #if os(macOS)
+                hotkeyManager.unregister()
+                for window in NSApplication.shared.windows where window is FloatingCaptureWindow {
+                    window.close()
+                }
+                #endif
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     Task { await syncPending() }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .cloudDataChanged)) { notification in
+                Task {
+                    let sessionID = localSession.sessionID
+                    let status = await localSession.currentSyncStatus()
+                    guard localSession.state == .ready, localSession.sessionID == sessionID else { return }
+                    syncStatus = status
+                    await localSession.restoreCachedPreferences()
+                    if notification.userInfo?["sessionRefreshed"] as? Bool == true {
+                        await syncPending()
+                    }
                 }
             }
             #if os(macOS)
@@ -122,7 +181,6 @@ struct NoteOneApp: App {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 hotkeyManager.unregister()
-                ServerLauncher.shared.terminate()
             }
             #endif
         }
@@ -135,6 +193,7 @@ struct NoteOneApp: App {
                     hotkeyManager.togglePanel()
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(localSession.state != .ready)
             }
         }
         #endif
@@ -148,20 +207,9 @@ struct NoteOneApp: App {
     }
 
     @MainActor
+    /// Restores the saved cloud identity while leaving the legacy local server stopped.
     private func bootstrap() async {
-        #if os(macOS)
-        do {
-            try await ServerLauncher.shared.ensureRunning()
-        } catch {
-            localSession.reportStartupFailure(error.localizedDescription)
-            return
-        }
-        #endif
-
         await localSession.prepareLocalSession()
-        guard localSession.state == .ready else { return }
-        await SyncQueue.shared.warmUp()
-        await syncPending()
         #if os(macOS)
         Task { await checkForAppUpdate() }
         #endif

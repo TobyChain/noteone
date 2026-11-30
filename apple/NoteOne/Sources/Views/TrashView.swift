@@ -6,6 +6,8 @@ struct TrashView: View {
     @State private var showEmptyConfirm = false
     @State private var notePendingDeletion: Note?
     @State private var errorMessage: String?
+    @State private var accountServer: String?
+    @State private var accountUserId: String?
 
     var body: some View {
         Group {
@@ -65,13 +67,20 @@ struct TrashView: View {
         } message: {
             Text(L("此操作不可撤销。", "This action cannot be undone."))
         }
-        .task { await loadTrash() }
+        .task {
+            let context = await APIClient.shared.activeContext()
+            accountServer = context.server; accountUserId = context.userId
+            await loadTrash()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudDataChanged)) { _ in
+            Task { await loadTrash() }
+        }
     }
 
     private func loadTrash() async {
         isLoading = true
         do {
-            notes = try await APIClient.shared.listTrash()
+            notes = try await APIClient.shared.listTrash(expectedServer: accountServer, expectedUserId: accountUserId)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -82,7 +91,7 @@ struct TrashView: View {
     private func restore(_ note: Note) {
         Task {
             do {
-                _ = try await APIClient.shared.restoreNote(id: note.id)
+                _ = try await APIClient.shared.restoreNote(id: note.id, expectedServer: accountServer, expectedUserId: accountUserId)
                 await MainActor.run {
                     notes.removeAll { $0.id == note.id }
                     NotificationCenter.default.post(name: .noteCreated, object: nil)
@@ -96,7 +105,7 @@ struct TrashView: View {
     private func permanentDelete(_ note: Note) {
         Task {
             do {
-                try await APIClient.shared.permanentDeleteNote(id: note.id)
+                try await APIClient.shared.permanentDeleteNote(id: note.id, expectedServer: accountServer, expectedUserId: accountUserId)
                 await MainActor.run {
                     notes.removeAll { $0.id == note.id }
                 }
@@ -109,7 +118,7 @@ struct TrashView: View {
     private func emptyTrash() {
         Task {
             do {
-                _ = try await APIClient.shared.emptyTrash()
+                _ = try await APIClient.shared.emptyTrash(expectedServer: accountServer, expectedUserId: accountUserId)
                 await MainActor.run { notes.removeAll() }
             } catch {
                 await MainActor.run { errorMessage = error.localizedDescription }

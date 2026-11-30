@@ -45,6 +45,9 @@ struct SettingsView: View {
     @State private var llmTestError = false
 
     @State private var showNewLoreConfig = false
+    #if os(macOS)
+    @State private var showMCPInstall = false
+    #endif
 
     @State private var isExporting = false
     @State private var exportIncludesSecrets = false
@@ -61,6 +64,12 @@ struct SettingsView: View {
     @State private var updateMessage: String?
     @State private var updateInfo: UpdateInfo?
     @State private var showUpdateAlert = false
+    @State private var syncStatus: SyncStatus?
+    @State private var isSyncing = false
+    @State private var showDeleteAccountConfirm = false
+    @State private var isDeletingAccount = false
+    @State private var accountError: String?
+    @State private var isLoadingPreferences = true
     #if !os(macOS)
     @State private var exportedFileURL: URL?
     @State private var showShareSheet = false
@@ -79,6 +88,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            accountSection
             if !llmHasApiKey {
                 Section {
                     HStack {
@@ -125,11 +135,17 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("设置", "Settings"))
-        .confirmationDialog(L("清除所有本地数据？", "Clear All Local Data?"), isPresented: $showClearConfirm, titleVisibility: .visible) {
-            Button(L("永久清除", "Clear Permanently"), role: .destructive) { performClearLocalData() }
+        .confirmationDialog(L("清除当前账号的本机缓存？", "Clear This Account's Device Cache?"), isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button(L("清除缓存", "Clear Cache"), role: .destructive) { performClearLocalData() }
             Button(L("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(L("此操作不可撤销。保存在本机的笔记、标签、对话、设置及上传图片都会被永久删除。如需保留，请先导出数据。", "This cannot be undone. Notes, tags, chats, settings, and uploaded images stored on this device will be permanently deleted. Export your data first if you want to keep it."))
+            Text(L("云端资料会保留，并可重新下载。待同步草稿需先上传，才能清除缓存。旧版本的本机资料继续保留在原目录中。", "Cloud data remains available to download again. Upload pending drafts before clearing the cache. Legacy local data stays in its original folder."))
+        }
+        .confirmationDialog(L("永久删除云账号？", "Permanently Delete Cloud Account?"), isPresented: $showDeleteAccountConfirm, titleVisibility: .visible) {
+            Button(L("删除云账号及资料", "Delete Cloud Account and Data"), role: .destructive) { deleteAccount() }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("此操作永久删除当前账号的云端笔记、标签、对话及设置，并退出登录。删除后无法恢复。", "This permanently deletes this account's cloud notes, tags, chats, and settings, then signs you out. Deleted data cannot be recovered."))
         }
         .alert(L("发现新版本", "New Version Available"), isPresented: $showUpdateAlert, presenting: updateInfo) { info in
             Button(L("下载安装包", "Download")) {
@@ -164,6 +180,12 @@ struct SettingsView: View {
         .sheet(isPresented: $showNewLoreConfig) {
             NewLoreConfigSheet()
         }
+        #if os(macOS)
+        .sheet(isPresented: $showMCPInstall) {
+            MCPInstallView()
+                .environmentObject(localSession)
+        }
+        #endif
         #if !os(macOS)
         .sheet(isPresented: $showShareSheet) {
             if let url = exportedFileURL {
@@ -172,9 +194,13 @@ struct SettingsView: View {
         }
         #endif
         .task {
+            let sessionID = localSession.sessionID
+            syncStatus = await localSession.currentSyncStatus()
             do { stats = try await APIClient.shared.getStats() } catch { settingsError = error.localizedDescription }
             do {
                 let settings = try await APIClient.shared.getSettings()
+                guard localSession.sessionID == sessionID else { return }
+                LocalSessionService.applyPreferences(settings)
                 llmBaseUrl = settings.llm.baseUrl ?? ""
                 llmModel = settings.llm.model ?? ""
                 llmHasApiKey = settings.llm.hasApiKey
@@ -184,6 +210,7 @@ struct SettingsView: View {
                     selectedPreset = "custom"
                 }
             } catch { settingsError = error.localizedDescription }
+            isLoadingPreferences = false
             #if !os(macOS)
             // Schedule report notification on first load if enabled
             if reportEnabled {
@@ -198,9 +225,80 @@ struct SettingsView: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudDataChanged)) { _ in
+            Task {
+                let sessionID = localSession.sessionID
+                let status = await localSession.currentSyncStatus()
+                guard localSession.state == .ready, localSession.sessionID == sessionID else { return }
+                syncStatus = status
+            }
+        }
     }
 
     // MARK: - Sections
+
+    private var accountSection: some View {
+        Section {
+            if let user = localSession.user {
+                LabeledContent(L("用户名", "Username"), value: user.username)
+                if let name = user.name, !name.isEmpty {
+                    LabeledContent(L("名称", "Name"), value: name)
+                }
+            }
+            LabeledContent(L("云服务器", "Cloud Server"), value: localSession.server)
+            if let syncStatus {
+                LabeledContent(L("待同步草稿", "Pending Drafts"), value: "\(syncStatus.pendingCount)")
+                if let date = syncStatus.lastSyncedAt {
+                    LabeledContent(L("上次同步", "Last Synced"), value: date.formatted(date: .abbreviated, time: .shortened))
+                }
+                if let error = syncStatus.lastError {
+                    Text(error).font(.caption).foregroundStyle(Color.danger)
+                }
+            }
+            Button {
+                synchronizeAccount()
+            } label: {
+                if isSyncing {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(L("正在同步…", "Syncing…"))
+                    }
+                } else {
+                    Label(L("立即同步", "Sync Now"), systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            .disabled(isSyncing || isDeletingAccount)
+            Button(L("退出登录", "Sign Out")) {
+                Task { await localSession.signOut() }
+            }
+            .disabled(isDeletingAccount || isClearingLocalData)
+            Button(L("切换账号或服务器", "Switch Account or Server")) {
+                Task { await localSession.signOut() }
+            }
+            .disabled(isDeletingAccount || isClearingLocalData)
+            Button(role: .destructive) {
+                showDeleteAccountConfirm = true
+            } label: {
+                if isDeletingAccount {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(L("正在删除账号…", "Deleting account…"))
+                    }
+                } else {
+                    Label(L("删除云账号", "Delete Cloud Account"), systemImage: "person.crop.circle.badge.minus")
+                }
+            }
+            .disabled(isDeletingAccount || isClearingLocalData)
+            if let accountError {
+                Text(accountError).font(.caption).foregroundStyle(Color.danger)
+            }
+        } header: {
+            Label(L("云账号与同步", "Cloud Account and Sync"), systemImage: "person.crop.circle")
+                .sectionHeaderStyle()
+        } footer: {
+            Text(L("退出后，本机待同步草稿按账号保留，重新登录原账号可继续同步。", "Pending drafts stay with their account on this device. Sign in to that account again to resume syncing."))
+        }
+    }
 
     @ViewBuilder
     private var onboardingSection: some View {
@@ -268,14 +366,19 @@ struct SettingsView: View {
 
     private var languageSection: some View {
         Section {
-            Picker(L("语言", "Language"), selection: $appLanguage) {
+            Picker(L("语言", "Language"), selection: Binding(
+                get: { appLanguage },
+                set: { value in
+                    appLanguage = value
+                    UserDefaults.standard.set([value], forKey: "AppleLanguages")
+                    savePreferences(language: value)
+                }
+            )) {
                 Text("中文").tag("zh")
                 Text("English").tag("en")
             }
             .pickerStyle(.segmented)
-            .onChange(of: appLanguage) { _, newValue in
-                UserDefaults.standard.set([newValue], forKey: "AppleLanguages")
-            }
+            .disabled(isLoadingPreferences)
         } header: {
             Label(L("语言", "Language"), systemImage: "globe")
                 .sectionHeaderStyle()
@@ -284,12 +387,19 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         Section {
-            Picker(L("主题", "Theme"), selection: $selectedTheme) {
+            Picker(L("主题", "Theme"), selection: Binding(
+                get: { selectedTheme },
+                set: { value in
+                    selectedTheme = value
+                    savePreferences(theme: value)
+                }
+            )) {
                 ForEach(AppTheme.allCases, id: \.rawValue) { t in
                     Text(t.label).tag(t.rawValue)
                 }
             }
             .pickerStyle(.segmented)
+            .disabled(isLoadingPreferences)
         } header: {
             Label(L("外观", "Appearance"), systemImage: "paintbrush")
                 .sectionHeaderStyle()
@@ -298,7 +408,7 @@ struct SettingsView: View {
 
     private var localDataSection: some View {
         Section {
-            Text(L("无需账号。笔记、标签、对话和设置默认保存在这台设备上。", "No account is required. Notes, tags, chats, and settings are stored on this device by default."))
+            Text(L("云端资料归当前账号所有。本机缓存用于离线阅读与保存草稿。", "Cloud data belongs to the current account. This device caches notes for offline reading and draft storage."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -310,7 +420,7 @@ struct SettingsView: View {
                         ProgressView().controlSize(.small)
                         Text(L("正在生成导出…", "Generating export…"))
                     } else {
-                        Label(L("导出我的数据", "Export My Data"), systemImage: "square.and.arrow.up")
+                        Label(L("导出云端数据", "Export Cloud Data"), systemImage: "square.and.arrow.up")
                     }
                 }
             }
@@ -340,7 +450,7 @@ struct SettingsView: View {
                         ProgressView().controlSize(.small)
                         Text(L("正在导入…", "Importing…"))
                     } else {
-                        Label(L("导入数据", "Import Data"), systemImage: "square.and.arrow.down")
+                        Label(L("导入本机 ZIP 备份", "Import Local ZIP Backup"), systemImage: "square.and.arrow.down")
                     }
                 }
             }
@@ -351,6 +461,21 @@ struct SettingsView: View {
             if let importError {
                 Text(importError).font(.caption).foregroundStyle(Color.danger)
             }
+
+            #if os(macOS)
+            Button {
+                openLegacyDataDirectory()
+            } label: {
+                Label(L("打开旧版本本机目录", "Open Legacy Local Data Folder"), systemImage: "folder")
+            }
+            Text(legacyDataDirectory.path)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            Text(L("旧版本资料保持在此目录中。选择已有 ZIP 备份，即可导入当前云账号。", "Legacy data remains in this folder. Select an existing ZIP backup to import it into the current cloud account."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            #endif
 
             Button {
                 Task { await checkForUpdate() }
@@ -378,7 +503,7 @@ struct SettingsView: View {
                         Text(L("正在清除…", "Clearing…"))
                     }
                 } else {
-                    Label(L("清除所有本地数据", "Clear All Local Data"), systemImage: "externaldrive.badge.xmark")
+                    Label(L("清除当前账号缓存", "Clear Current Account Cache"), systemImage: "externaldrive.badge.xmark")
                 }
             }
             .disabled(isClearingLocalData)
@@ -386,7 +511,7 @@ struct SettingsView: View {
                 Text(clearError).font(.caption).foregroundStyle(Color.danger)
             }
         } header: {
-            Label(L("本地数据", "Local Data"), systemImage: "externaldrive")
+            Label(L("数据与缓存", "Data and Cache"), systemImage: "externaldrive")
                 .sectionHeaderStyle()
         }
     }
@@ -486,6 +611,22 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
 
+            #if os(macOS)
+            Button {
+                showMCPInstall = true
+            } label: {
+                HStack {
+                    Label(L("云端 MCP 安装", "Cloud MCP Setup"), systemImage: "puzzlepiece.extension")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            #endif
+
         } header: {
             Label(L("新知与集成", "NewLore & Integrations"), systemImage: "sparkles")
                 .sectionHeaderStyle()
@@ -518,14 +659,80 @@ struct SettingsView: View {
 
     // MARK: - Actions
 
+    /// Persists only user-driven preference changes to the active account's durable outbox.
+    private func savePreferences(language: String? = nil, theme: String? = nil) {
+        guard !isLoadingPreferences, let userId = localSession.user?.id else { return }
+        let server = localSession.server
+        Task {
+            do {
+                try await APIClient.shared.updatePreferences(
+                    language: language, theme: theme, expectedServer: server, expectedUserId: userId
+                )
+            } catch {
+                settingsError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Refreshes the account cache and displays the repository's measured sync status.
+    private func synchronizeAccount() {
+        isSyncing = true
+        let sessionID = localSession.sessionID
+        Task {
+            await SyncQueue.shared.warmUp()
+            _ = await SyncQueue.shared.flush()
+            guard localSession.sessionID == sessionID else { return }
+            _ = await CloudRepository.shared.synchronize()
+            guard localSession.sessionID == sessionID else { return }
+            _ = await SyncQueue.shared.flush()
+            let status = await localSession.currentSyncStatus()
+            guard localSession.sessionID == sessionID else { return }
+            syncStatus = status
+            isSyncing = false
+        }
+    }
+
+    /// Executes the cloud account deletion selected in the confirmation dialog.
+    private func deleteAccount() {
+        isDeletingAccount = true
+        accountError = nil
+        Task {
+            do {
+                try await localSession.deleteCloudAccount()
+            } catch {
+                accountError = error.localizedDescription
+            }
+            isDeletingAccount = false
+        }
+    }
+
+    #if os(macOS)
+    private var legacyDataDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("NoteOne", isDirectory: true)
+    }
+
+    /// Opens the existing local data directory without starting its legacy server.
+    private func openLegacyDataDirectory() {
+        if !NSWorkspace.shared.open(legacyDataDirectory) {
+            settingsError = L("本机资料目录尚未创建。", "The local data folder has not been created.")
+        }
+    }
+    #endif
+
     private func saveLLMSettings() {
+        guard let userId = localSession.user?.id else { return }
+        let server = localSession.server
+        let baseUrl = llmBaseUrl
+        let model = llmModel
         llmSaving = true
         // Only send apiKey when the user typed one (avoids overwriting with empty/masked).
         let key = llmApiKey.isEmpty ? nil : llmApiKey
         Task {
             do {
                 let updated = try await APIClient.shared.updateLLMSettings(
-                    apiKey: key, baseUrl: llmBaseUrl, model: llmModel
+                    apiKey: key, baseUrl: baseUrl, model: model,
+                    expectedServer: server, expectedUserId: userId
                 )
                 await MainActor.run {
                     llmHasApiKey = updated.llm.hasApiKey
@@ -541,6 +748,10 @@ struct SettingsView: View {
     }
 
     private func testLLM() {
+        guard let userId = localSession.user?.id else { return }
+        let server = localSession.server
+        let baseUrl = llmBaseUrl
+        let model = llmModel
         llmTesting = true
         llmTestResult = nil
         // Send fields from the UI; empty apiKey means "use saved key".
@@ -548,7 +759,8 @@ struct SettingsView: View {
         Task {
             do {
                 let result = try await APIClient.shared.testLLM(
-                    apiKey: key, baseUrl: llmBaseUrl, model: llmModel
+                    apiKey: key, baseUrl: baseUrl, model: model,
+                    expectedServer: server, expectedUserId: userId
                 )
                 await MainActor.run {
                     llmTesting = false
@@ -594,11 +806,16 @@ struct SettingsView: View {
     }
 
     private func exportMyData() {
+        guard let userId = localSession.user?.id else { return }
+        let server = localSession.server
+        let includeSecrets = exportIncludesSecrets
         isExporting = true
         exportError = nil
         Task {
             do {
-                let url = try await APIClient.shared.exportData(includeSecrets: exportIncludesSecrets)
+                let url = try await APIClient.shared.exportData(
+                    includeSecrets: includeSecrets, expectedServer: server, expectedUserId: userId
+                )
                 await MainActor.run {
                     isExporting = false
                     #if os(macOS)
@@ -628,6 +845,8 @@ struct SettingsView: View {
     }
 
     private func importMyData(from url: URL) {
+        guard let userId = localSession.user?.id else { return }
+        let server = localSession.server
         isImporting = true
         importError = nil
         importSummary = nil
@@ -636,7 +855,9 @@ struct SettingsView: View {
             let needsScope = url.startAccessingSecurityScopedResource()
             defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
             do {
-                let result = try await APIClient.shared.importData(fileURL: url)
+                let result = try await APIClient.shared.importData(
+                    fileURL: url, expectedServer: server, expectedUserId: userId
+                )
                 await MainActor.run {
                     isImporting = false
                     if result.ok, let c = result.imported {
@@ -656,7 +877,7 @@ struct SettingsView: View {
                         if result.settingsRestored == true {
                             parts.append(L("LLM 配置已迁移", "LLM config migrated"))
                         }
-                        importSummary = L("已导入 ", "Imported ") + parts.joined(separator: " · ")
+                        importSummary = L("已导入 ", "Imported ") + parts.joined(separator: "、")
                         NotificationCenter.default.post(name: .noteCreated, object: nil)
                     } else {
                         importError = result.error ?? L("导入失败", "Import failed")
@@ -672,18 +893,25 @@ struct SettingsView: View {
         }
     }
 
+    /// Clears only the active account cache; the repository protects pending drafts.
     private func performClearLocalData() {
         isClearingLocalData = true
         clearError = nil
+        let sessionID = localSession.sessionID
+        let server = localSession.server
+        let userId = localSession.user?.id
         Task {
             do {
-                try await APIClient.shared.clearLocalData()
+                guard let userId else { throw CloudStoreError.signedOut }
+                let captures = await SyncQueue.shared.status()
+                guard captures.pendingCount == 0 else { throw CloudStoreError.pendingEdits }
+                guard localSession.sessionID == sessionID else { throw CloudStoreError.accountChanged }
+                try await CloudRepository.shared.clearCache(expectedServer: server, expectedUserId: userId)
+                try await AuthenticatedImageCache.shared.clear(server: server, userId: userId)
+                syncStatus = await localSession.currentSyncStatus()
                 await MainActor.run {
                     isClearingLocalData = false
                 }
-                // Recreate the internal local owner and continue without any
-                // user-facing account or login step.
-                await localSession.prepareLocalSession()
             } catch {
                 await MainActor.run {
                     isClearingLocalData = false
