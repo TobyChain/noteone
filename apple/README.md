@@ -42,6 +42,20 @@ xcodebuild test -project NoteOne.xcodeproj -scheme NoteOne_iOS \
 
 ## 配置
 
+### iPhone 与 iPad 真机安装
+
+真机 SDK 的主应用与分享扩展启用自动签名，使用 `Apple Development` 身份。需要有效开发团队及匹配两个应用标识的描述文件，团队需支持项目的 App Groups 能力。
+
+1. 在 Xcode 账户设置完成开发团队配置。
+2. 在主应用与分享扩展的 Signing & Capabilities 中选择同一团队。
+3. 让目标设备在 Xcode 中显示为可用，按设备提示解锁并信任本机。
+4. 在目标设备中开启开发者模式。
+5. 将 `NoteOne_iOS` 方案运行到该设备。
+
+自动签名由 Xcode 生成对应证书与描述文件。公开 IPA 与 TestFlight 分发仍需相应苹果分发配置。
+
+### 云端与本机数据
+
 - iOS 模拟器使用本机临时签名，并嵌入模拟器专用应用标识与 Keychain 访问组；苹果真机分发仍需要对应的开发者签名配置。
 
 - 所有构建默认连接 `https://benyg7877.cc`，复用网页云账号登录与注册。登录页的「云服务器」支持 HTTPS 地址及显式 localhost 开发服务。

@@ -27,6 +27,9 @@ targets:
         CURRENT_PROJECT_VERSION: "8"
         "TARGETED_DEVICE_FAMILY[sdk=iphone*]": "1,2"
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": NoteOne/NoteOne.entitlements
+        "CODE_SIGNING_ALLOWED[sdk=iphoneos*]": YES
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development"
+        "CODE_SIGN_STYLE[sdk=iphoneos*]": Automatic
         "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": NoteOne/NoteOne-simulator.entitlements
         "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": YES
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
@@ -86,6 +89,9 @@ targets:
         CURRENT_PROJECT_VERSION: "8"
         APPLICATION_EXTENSION_API_ONLY: YES
         CODE_SIGN_ENTITLEMENTS: NoteOneShareExtension/ShareExtension.entitlements
+        "CODE_SIGNING_ALLOWED[sdk=iphoneos*]": YES
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development"
+        "CODE_SIGN_STYLE[sdk=iphoneos*]": Automatic
         "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": NoteOneShareExtension/ShareExtension-simulator.entitlements
         "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": YES
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
