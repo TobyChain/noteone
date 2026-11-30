@@ -21,6 +21,9 @@ struct CaptureView: View {
     @State private var captureError: String?
     @State private var captureNotice: String?
     @State private var queuedForSync = false
+    @State private var captureServer: String?
+    @State private var captureUserId: String?
+    @State private var captureContextInvalid = false
     @State private var isDropTargeted = false
     @FocusState private var editorIsFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -42,7 +45,7 @@ struct CaptureView: View {
     }
 
     private var canSave: Bool {
-        !isSaving
+        !isSaving && captureServer != nil && captureUserId != nil && !captureContextInvalid
     }
 
     var body: some View {
@@ -158,7 +161,7 @@ struct CaptureView: View {
             if queuedForSync {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Color.accent)
-                    Text(L("网络暂不可用，已加入离线队列，联网后自动同步", "Offline: queued for sync when the network returns"))
+                    Text(L("已保存在本机，联网后继续同步", "Saved on this device; sync will continue when connected"))
                         .font(.caption).foregroundStyle(Color.inkSecondary)
                 }
                 .padding(.horizontal, 16).padding(.top, 4)
@@ -180,6 +183,20 @@ struct CaptureView: View {
             handleDrop(providers)
         }
         .onAppear { handleInitialPayload() }
+        .task {
+            guard captureServer == nil, !captureContextInvalid else { return }
+            let context = await APIClient.shared.activeContext()
+            guard !captureContextInvalid, let userId = context.userId else {
+                captureError = L("请先登录后保存", "Sign in before saving")
+                return
+            }
+            captureServer = context.server
+            captureUserId = userId
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .authenticatedImageContextChanged).receive(on: RunLoop.main)) { _ in
+            captureContextInvalid = true
+            captureError = L("账号已变化，请重新打开顺手记", "The account changed; reopen Capture")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .droppedPayloadReady)) { _ in
             Task { await consumeDropPayload() }
         }
@@ -328,7 +345,7 @@ struct CaptureView: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 48))
                 .foregroundStyle(Color.success)
-            Text(L("已保存到往事", "Saved to OldEcho"))
+            Text(queuedForSync ? L("已保存在本机", "Saved on this device") : L("已保存到往事", "Saved to OldEcho"))
                 .font(.headline)
                 .foregroundStyle(Color.ink)
         }
@@ -466,55 +483,46 @@ struct CaptureView: View {
         let droppedImage = imageData
         let urlField = sourceUrl
 
+        guard let server = captureServer, let userId = captureUserId, !captureContextInvalid else {
+            isSaving = false
+            captureError = L("请先登录后保存", "Sign in before saving")
+            return
+        }
+
         Task {
             do {
-                let request: CreateNoteRequest
                 if let droppedImage {
-                    let imageUrl = try await APIClient.shared.uploadImage(
-                        data: droppedImage, mimeType: "image/png", fileName: "capture.png"
-                    )
                     let hasText = !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    request = CreateNoteRequest(
-                        content: hasText ? caption : "[图片]",
-                        contentType: hasText ? "mixed" : "image",
-                        sourceUrl: imageUrl
+                    _ = try await SyncQueue.shared.enqueueImage(
+                        data: droppedImage, caption: caption, contentType: hasText ? "mixed" : "image",
+                        expectedServer: server, expectedUserId: userId
                     )
+                    queuedForSync = true
+                    Task {
+                        _ = await SyncQueue.shared.flush()
+                        NotificationCenter.default.post(name: .noteCreated, object: nil)
+                    }
                 } else {
-                    request = CreateNoteRequest(
-                        content: caption,
-                        sourceUrl: urlField.isEmpty ? nil : urlField
-                    )
-                }
-                _ = try await APIClient.shared.createNote(request)
-                await MainActor.run {
-                    NotificationCenter.default.post(name: .noteCreated, object: nil)
-                }
-            } catch {
-                if droppedImage == nil {
                     let request = CreateNoteRequest(
-                        content: caption,
-                        sourceUrl: urlField.isEmpty ? nil : urlField
+                        content: caption, sourceUrl: urlField.isEmpty ? nil : urlField
                     )
-                    await SyncQueue.shared.enqueue(request)
-                    await MainActor.run {
-                        queuedForSync = true
-                    }
-                } else {
-                    await MainActor.run {
-                        captureError = L("保存失败: ", "Save failed: ") + error.localizedDescription
-                    }
+                    let saved = try await APIClient.shared.createNote(
+                        request, expectedServer: server, expectedUserId: userId
+                    )
+                    queuedForSync = !(await CloudRepository.shared.hasConfirmedEntity(entity: "note", id: saved.id, expectedServer: server, expectedUserId: userId))
                 }
+                NotificationCenter.default.post(name: .noteCreated, object: nil)
+            } catch {
+                captureError = L("保存失败: ", "Save failed: ") + error.localizedDescription
             }
-            await MainActor.run {
-                isSaving = false
-                if captureError == nil && !queuedForSync || (droppedImage == nil && queuedForSync) {
-                    withAnimation { showSuccess = true }
-                    content = ""
-                    sourceUrl = ""
-                    imageData = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                        onDismiss?()
-                    }
+            isSaving = false
+            if captureError == nil {
+                withAnimation { showSuccess = true }
+                content = ""
+                sourceUrl = ""
+                imageData = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    onDismiss?()
                 }
             }
         }

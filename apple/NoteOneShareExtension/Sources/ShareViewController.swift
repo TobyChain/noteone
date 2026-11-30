@@ -31,10 +31,22 @@ struct ShareView: View {
     @State private var imageData: Data?
     @State private var isSaving = false
     @State private var isLoading = true
+    @State private var captureAccount: ShareAccount?
+    @State private var saveError: String?
+    private let captureId = UUID().uuidString.lowercased()
 
     var body: some View {
         NavigationView {
             VStack(spacing: 16) {
+                if captureAccount == nil {
+                    Label("请打开壹识登录后再分享", systemImage: "person.crop.circle.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                }
+                if let saveError {
+                    Text(saveError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 if isLoading {
                     ProgressView("正在读取内容...")
                 } else {
@@ -81,12 +93,15 @@ struct ShareView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save() }
-                        .disabled((content.isEmpty && imageData == nil) || isSaving)
+                        .disabled((content.isEmpty && imageData == nil) || isSaving || isLoading || captureAccount == nil)
                         .bold()
                 }
             }
         }
-        .task { await extractContent() }
+        .task {
+            captureAccount = activeAccount()
+            await extractContent()
+        }
     }
 
     private func extractContent() async {
@@ -147,64 +162,68 @@ struct ShareView: View {
         }
     }
 
+    /// Records the account visible when the share sheet opened.
+    private func activeAccount() -> ShareAccount? {
+        guard let defaults = UserDefaults(suiteName: "group.com.noteone.app"),
+              let server = defaults.string(forKey: "cloudActiveServer"), !server.isEmpty,
+              let userId = defaults.string(forKey: "cloudActiveUserID"), !userId.isEmpty else {
+            return nil
+        }
+        return ShareAccount(server: server, userId: userId)
+    }
+
+    /// Completes only after the image and its account-scoped capture record are durable.
     private func save() {
+        guard let account = captureAccount, activeAccount() == account else {
+            captureAccount = nil
+            saveError = "账号已变化，请打开壹识登录后重新分享"
+            return
+        }
         isSaving = true
-
-        let appGroupId = "group.com.noteone.app"
-        let sharedDefaults = UserDefaults(suiteName: appGroupId)
-        var queue = loadQueue(from: sharedDefaults)
-
-        var entry: [String: String] = [
-            "content": content,
-            "contentType": contentType,
-            "sourceUrl": sourceUrl,
-        ]
-
-        // Persist image bytes to the shared container; the main app uploads them on next sync.
-        if let data = imageData, let fileName = persistImage(data, appGroupId: appGroupId) {
-            entry["contentType"] = "image"
-            entry["imagePath"] = fileName
-        }
-
-        queue.append(entry)
-        saveQueue(queue, to: sharedDefaults)
-
-        extensionContext?.completeRequest(returningItems: nil)
-    }
-
-    private func persistImage(_ data: Data, appGroupId: String) -> String? {
-        let fm = FileManager.default
-        guard let container = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
-            return nil
-        }
-        let dir = container
-            .appendingPathComponent("NoteOne", isDirectory: true)
-            .appendingPathComponent("share-images", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let fileName = "\(UUID().uuidString).png"
-        let fileURL = dir.appendingPathComponent(fileName)
-        // Normalize to PNG so the main app can upload with a known mime type.
-        let pngData = UIImage(data: data)?.pngData() ?? data
+        saveError = nil
         do {
-            try pngData.write(to: fileURL)
-            return fileName
+            let fm = FileManager.default
+            guard let container = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.com.noteone.app") else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            let root = container.appendingPathComponent("NoteOne", isDirectory: true)
+            let captures = root.appendingPathComponent("share-captures", isDirectory: true)
+            try fm.createDirectory(at: captures, withIntermediateDirectories: true)
+            var entry = ShareCapture(
+                server: account.server, userId: account.userId, captureId: captureId,
+                content: content, contentType: contentType, sourceUrl: sourceUrl, imagePath: nil
+            )
+            if let imageData {
+                entry.contentType = "image"
+                entry.imagePath = try persistImage(imageData, captureId: captureId, root: root)
+            }
+            try JSONEncoder().encode(entry).write(
+                to: captures.appendingPathComponent("\(captureId).json"), options: .atomic
+            )
+            extensionContext?.completeRequest(returningItems: nil)
         } catch {
-            return nil
+            isSaving = false
+            saveError = "保存失败：" + error.localizedDescription
         }
     }
 
+    /// Uses the capture identifier for retries and normalizes every stored image to PNG.
+    private func persistImage(_ data: Data, captureId: String, root: URL) throws -> String {
+        guard let pngData = UIImage(data: data)?.pngData() else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let dir = root.appendingPathComponent("share-images", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileName = "\(captureId).png"
+        try pngData.write(to: dir.appendingPathComponent(fileName), options: .atomic)
+        return fileName
+    }
+
+    /// Dismisses the extension without creating a capture.
     private func cancel() {
         extensionContext?.cancelRequest(withError: NSError(
             domain: "com.noteone.app.share", code: 0
         ))
-    }
-
-    private func loadQueue(from defaults: UserDefaults?) -> [[String: String]] {
-        return defaults?.array(forKey: "pendingNotes") as? [[String: String]] ?? []
-    }
-
-    private func saveQueue(_ queue: [[String: String]], to defaults: UserDefaults?) {
-        defaults?.set(queue, forKey: "pendingNotes")
     }
 
     private func iconForType(_ type: String) -> String {
@@ -215,4 +234,19 @@ struct ShareView: View {
         default: return "doc.text"
         }
     }
+}
+
+private struct ShareAccount: Equatable {
+    let server: String
+    let userId: String
+}
+
+private struct ShareCapture: Codable {
+    let server: String
+    let userId: String
+    let captureId: String
+    let content: String
+    var contentType: String
+    let sourceUrl: String
+    var imagePath: String?
 }

@@ -59,8 +59,16 @@ struct NoteListView: View {
         }
     }
 
+    private var listSelection: Binding<String?>? {
+        #if os(macOS)
+        return $selectedNoteId
+        #else
+        return nil
+        #endif
+    }
+
     var body: some View {
-        List(selection: $selectedNoteId) {
+        List(selection: listSelection) {
             ForEach(groupedNotes, id: \.0) { section in
                 Section {
                     ForEach(section.1) { note in
@@ -68,7 +76,9 @@ struct NoteListView: View {
                         NoteRowView(note: note)
                             .tag(note.id)
                         #else
-                        NavigationLink(value: note.id) {
+                        NavigationLink {
+                            NoteDetailView(noteId: note.id, initialNote: note)
+                        } label: {
                             NoteRowView(note: note)
                         }
                         .swipeActions(edge: .trailing) {
@@ -98,9 +108,6 @@ struct NoteListView: View {
         .searchable(text: $searchText, prompt: L("搜索往事...", "Search OldEcho..."))
         .onSubmit(of: .search) { search() }
         #if !os(macOS)
-        .navigationDestination(for: String.self) { noteId in
-            NoteDetailView(noteId: noteId, initialNote: notes.first { $0.id == noteId })
-        }
         .safeAreaInset(edge: .bottom) {
             NavigationLink {
                 TrashView()
@@ -199,6 +206,9 @@ struct NoteListView: View {
                 await loadNotes()
                 startPollingIfNeeded()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudDataChanged)) { _ in
+            Task { await loadNotes() }
         }
         .onDisappear { stopPolling() }
     }

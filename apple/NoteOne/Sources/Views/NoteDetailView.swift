@@ -20,11 +20,16 @@ struct NoteDetailView: View {
     @State private var isSelectingParagraphs = false
     @State private var selectedParagraphIDs: Set<Int> = []
     @State private var copiedText = false
+    @State private var detailServer: String?
+    @State private var detailUserId: String?
+    @State private var detailContextInvalid = false
+    @State private var activeDetailId: String
 
     init(noteId: String, initialNote: Note? = nil) {
         self.noteId = noteId
         self.initialNote = initialNote
         _note = State(initialValue: initialNote)
+        _activeDetailId = State(initialValue: noteId)
     }
 
     var body: some View {
@@ -108,10 +113,24 @@ struct NoteDetailView: View {
             isDeleted = false
             isSelectingParagraphs = false
             selectedParagraphIDs = []
+            activeDetailId = noteId
+            detailServer = nil
+            detailUserId = nil
+            detailContextInvalid = false
             stopPolling()
         }
         .task(id: noteId) { await loadNote() }
         .onDisappear { stopPolling() }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudDataChanged).receive(on: RunLoop.main)) { _ in
+            Task { await refreshNote() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .authenticatedImageContextChanged).receive(on: RunLoop.main)) { _ in
+            detailContextInvalid = true
+            note = nil
+            isEditing = false
+            stopPolling()
+            errorMessage = L("账号已变化，请重新打开笔记", "The account changed; reopen the note")
+        }
     }
 
     // MARK: - HTML note view (read-only WKWebView)
@@ -304,21 +323,14 @@ struct NoteDetailView: View {
         }
 
         if (note.contentType == .image || note.contentType == .mixed), let urlString = note.sourceUrl, let url = URL(string: urlString) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFit()
-                case .failure:
-                    Label(L("图片加载失败", "Image load failed"), systemImage: "photo")
-                        .foregroundStyle(Color.inkTertiary)
-                case .empty:
-                    ProgressView()
-                @unknown default:
-                    EmptyView()
-                }
+            if let server = detailServer, let userId = detailUserId {
+                AuthenticatedImageView(url: url, server: server, userId: userId)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: DG.r8))
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: DG.r8))
         }
     }
 
@@ -427,14 +439,16 @@ struct NoteDetailView: View {
     }
 
     private func saveEdit() {
-        guard let note else { return }
+        guard let note, let server = detailServer, let userId = detailUserId, !detailContextInvalid else { return }
         let newTitle = editTitle.isEmpty ? nil : editTitle
         Task {
             do {
                 let updated = try await APIClient.shared.updateNote(
-                    id: note.id, title: newTitle, content: editContent
+                    id: note.id, title: newTitle, content: editContent,
+                    expectedServer: server, expectedUserId: userId
                 )
                 await MainActor.run {
+                    guard acceptsResult(id: note.id, server: server, userId: userId) else { return }
                     self.note = updated
                     isEditing = false
                     // Refresh the list so its cached copy (used as initialNote on re-selection)
@@ -448,10 +462,13 @@ struct NoteDetailView: View {
     }
 
     private func deleteNote() {
+        guard let server = detailServer, let userId = detailUserId, !detailContextInvalid else { return }
+        let selectedId = activeDetailId
         Task {
             do {
-                try await APIClient.shared.deleteNote(id: noteId)
+                try await APIClient.shared.deleteNote(id: selectedId, expectedServer: server, expectedUserId: userId)
                 await MainActor.run {
+                    guard acceptsResult(id: selectedId, server: server, userId: userId) else { return }
                     isDeleted = true
                     NotificationCenter.default.post(name: .noteCreated, object: nil)
                 }
@@ -462,10 +479,13 @@ struct NoteDetailView: View {
     }
 
     private func restoreNote() {
+        guard let server = detailServer, let userId = detailUserId, !detailContextInvalid else { return }
+        let selectedId = activeDetailId
         Task {
             do {
-                let restored = try await APIClient.shared.restoreNote(id: noteId)
+                let restored = try await APIClient.shared.restoreNote(id: selectedId, expectedServer: server, expectedUserId: userId)
                 await MainActor.run {
+                    guard acceptsResult(id: selectedId, server: server, userId: userId) else { return }
                     note = restored
                     NotificationCenter.default.post(name: .noteCreated, object: nil)
                 }
@@ -476,10 +496,13 @@ struct NoteDetailView: View {
     }
 
     private func retryNote() {
+        guard let server = detailServer, let userId = detailUserId, !detailContextInvalid else { return }
+        let selectedId = activeDetailId
         Task {
             do {
-                let retried = try await APIClient.shared.retryNote(id: noteId)
+                let retried = try await APIClient.shared.retryNote(id: selectedId, expectedServer: server, expectedUserId: userId)
                 await MainActor.run {
+                    guard acceptsResult(id: selectedId, server: server, userId: userId) else { return }
                     note = retried
                     if retried.status == .pendingAi { startPolling() }
                     NotificationCenter.default.post(name: .noteCreated, object: nil)
@@ -491,10 +514,13 @@ struct NoteDetailView: View {
     }
 
     private func permanentDeleteNote() {
+        guard let server = detailServer, let userId = detailUserId, !detailContextInvalid else { return }
+        let selectedId = activeDetailId
         Task {
             do {
-                try await APIClient.shared.permanentDeleteNote(id: noteId)
+                try await APIClient.shared.permanentDeleteNote(id: selectedId, expectedServer: server, expectedUserId: userId)
                 await MainActor.run {
+                    guard acceptsResult(id: selectedId, server: server, userId: userId) else { return }
                     isDeleted = true
                     NotificationCenter.default.post(name: .noteCreated, object: nil)
                 }
@@ -505,34 +531,65 @@ struct NoteDetailView: View {
     }
 
     private func loadNote() async {
+        guard !detailContextInvalid else { return }
+        if detailServer == nil {
+            let selectedId = noteId
+            let context = await APIClient.shared.activeContext()
+            guard selectedId == activeDetailId, !detailContextInvalid else { return }
+            guard let userId = context.userId else {
+                note = nil
+                errorMessage = L("请先登录后查看笔记", "Sign in to view the note")
+                return
+            }
+            detailServer = context.server
+            detailUserId = userId
+        }
+        guard let server = detailServer, let userId = detailUserId else { return }
         // Make sure we're showing the selected note (covers first load and the nil case).
         if note?.id != noteId { note = initialNote }
         // The note list already carries full note data, so skip a network round-trip on every
         // switch — only fetch when we genuinely have nothing to show.
-        if note == nil {
-            do {
-                note = try await APIClient.shared.getNote(id: noteId)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
+        if note == nil { await refreshNote() }
+        guard acceptsResult(id: noteId, server: server, userId: userId) else { return }
         if note?.status == .pendingAi {
             startPolling()
         }
     }
 
+    /// Reloads repository content while retaining the editor's title and body draft.
+    private func refreshNote() async {
+        guard let server = detailServer, let userId = detailUserId, !detailContextInvalid else { return }
+        let selectedId = activeDetailId
+        do {
+            let updated = try await APIClient.shared.getNote(
+                id: selectedId, expectedServer: server, expectedUserId: userId
+            )
+            guard acceptsResult(id: selectedId, server: server, userId: userId) else { return }
+            note = updated
+            errorMessage = nil
+            if updated.status == .pendingAi {
+                if pollTimer == nil { startPolling() }
+            } else {
+                stopPolling()
+            }
+        } catch {
+            if acceptsResult(id: selectedId, server: server, userId: userId) {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Discards asynchronous results after selection or account changes.
+    private func acceptsResult(id: String, server: String, userId: String) -> Bool {
+        activeDetailId == id && detailServer == server && detailUserId == userId && !detailContextInvalid
+    }
+
+    /// Polls AI updates through the same frozen account as the displayed note.
     private func startPolling() {
+        guard detailServer != nil, detailUserId != nil, !detailContextInvalid else { return }
         stopPolling()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-            Task { @MainActor in
-                do {
-                    let updated = try await APIClient.shared.getNote(id: noteId)
-                    note = updated
-                    if updated.status != .pendingAi {
-                        stopPolling()
-                    }
-                } catch {}
-            }
+            Task { @MainActor in await refreshNote() }
         }
     }
 

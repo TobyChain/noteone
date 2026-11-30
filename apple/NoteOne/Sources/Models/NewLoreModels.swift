@@ -1,6 +1,6 @@
 import Foundation
 
-struct NewLoreReportMeta: Identifiable, Decodable, Hashable {
+struct NewLoreReportMeta: Identifiable, Decodable, Hashable, Sendable {
     var id: String { date }
     let date: String
     let filename: String

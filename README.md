@@ -6,9 +6,9 @@
 
 **顺手记一次，带出处地被任何 AI 调用。**
 
-NoteOne 是本地优先的个人 AI 上下文库。它在 macOS 和 iOS 上顺手记下文本、链接与图片，保留原文、作者、来源和时间，自动完成摘要、标签和语义索引，并通过应用内搜索、闹闹（Notty）和 MCP 让这些材料在未来被可靠地检索、引用和继续使用。
+NoteOne 是本机优先的个人 AI 上下文库。源码客户端支持 Mac、iPhone、iPad 和安卓手机、平板，通过同一云账号保存和同步文本、链接、图片、待办与标注。资料保留原文、作者、来源和时间，并通过搜索、闹闹和 MCP 继续使用。
 
-macOS 安装包内嵌 Node.js 服务和 PGlite 数据库，无需单独部署后端。NoteOne 不内置 LLM 服务：未配置 API Key 时仍可正常保存和管理笔记，AI 功能会明确跳过。
+客户端默认连接 `https://benyg7877.cc`。苹果客户端按账号保存原子文件快照，安卓客户端使用 Room 本地数据库；编辑和待传操作一起持久保存。云端统一管理账号、文件与 AI 任务。已发布安装包与源码版本的可用状态见 [下载说明](docs/DOWNLOADS.md)。
 
 ## 项目简介
 
@@ -37,13 +37,12 @@ macOS 安装包内嵌 Node.js 服务和 PGlite 数据库，无需单独部署后
 ## 工作原理
 
 ```text
-                         NoteOne 客户端（SwiftUI）
-          今日 · 往事 · 顺手记 · 搜索 · 我的 · 上下文助手
-                                  │
-                         localhost HTTP + JWT
-                                  │
-                Express 5 + TypeScript 内嵌服务
-       notes · tags · search · chat · reports · scheduler · MCP
+             苹果 SwiftUI / 安卓 Compose 客户端
+                                  ↕
+                    本机缓存、编辑队列与冲突草稿
+                                  ↕ HTTPS
+                Express 5 + TypeScript 云端服务
+       笔记、待办、标签、对话、报告、用户设置、文件
                      │                         │
           异步 AI 整理流水线             NewLore 5 模块流水线
        抓取 → 摘要 → 标签 → 向量化   arXiv · GitHub · 官方 · 博客 · 会议
@@ -53,7 +52,7 @@ macOS 安装包内嵌 Node.js 服务和 PGlite 数据库，无需单独部署后
                   PGlite（应用内嵌）/ PostgreSQL 16
 ```
 
-macOS App 启动后会拉起内嵌服务，通过 `/auth/local` 创建或复用唯一的本地数据所有者。桌面版默认使用 `~/Library/Application Support/NoteOne` 中的 PGlite 数据；开发和自部署场景也可连接 PostgreSQL 16 + pgvector。
+App 启动后恢复云账号并读取本机缓存。启动、回到前台、恢复网络和主动同步会提交待传编辑并拉取变化。服务端按账号校验实体版本、重放确认结果并传播删除；冲突内容保留为本机草稿。原桌面 PGlite 资料继续保留，可通过 ZIP 备份导入云账号。[云端使用说明](docs/CLOUD.md)介绍账号、离线与资料迁入。
 
 详细设计见 [架构文档](docs/ARCHITECTURE.md)。
 
@@ -63,11 +62,11 @@ macOS App 启动后会拉起内嵌服务，通过 `/auth/local` 创建或复用�
 
 | 平台 | 当前状态 | 下载入口 |
 |---|---|---|
-| macOS | 已提供安装包 | [GitHub Releases](https://github.com/TobyChain/noteone/releases/latest) |
-| iPhone、iPad | 公开安装规划中 | TestFlight 入口待发布 |
-| 安卓手机、平板 | 通用适配规划中 | 签名 APK 待发布 |
+| macOS | 现有 DMG 使用本机模式，云同步版提供源码 | [现有 DMG](https://github.com/TobyChain/noteone/releases/tag/v0.2.4)、[源码构建](apple/README.md) |
+| iPhone、iPad | 云端源码与模拟器运行已实现，公开安装待签名 | 源码构建，TestFlight 入口待发布 |
+| 安卓手机、平板 | 云同步签名 APK 可下载，支持 Android 7.0 及以上 | [下载 APK](https://github.com/TobyChain/noteone/releases/download/v0.2.6-preview.1/NoteOne-android.apk) |
 
-安装方法、版本校验与平台进度见 [下载说明](docs/DOWNLOADS.md)。完整多端云同步属于后续版本目标。
+安装方法、版本校验与各平台状态见 [下载说明](docs/DOWNLOADS.md)。
 
 ### macOS 系统要求
 
@@ -75,7 +74,7 @@ macOS App 启动后会拉起内嵌服务，通过 `/auth/local` 创建或复用�
 - macOS 14 或更高版本
 - 使用源码构建时需要 Xcode 16、Swift 6 和 XcodeGen
 
-### Homebrew 安装（推荐）
+### 现有本机版本的 Homebrew 安装
 
 ```bash
 brew tap TobyChain/tap https://github.com/TobyChain/homebrew-tap.git
@@ -99,7 +98,7 @@ brew uninstall --cask noteone
 
 卸载不会自动删除 `~/Library/Application Support/NoteOne` 中的数据。
 
-### DMG 安装
+### 现有本机版本的 DMG 安装
 
 从 [GitHub Releases](https://github.com/TobyChain/noteone/releases) 下载最新 `NoteOne.dmg`，将应用拖入 Applications。更新只替换应用本体，不会覆盖应用外的数据目录。
 
@@ -127,32 +126,14 @@ Base URL 填到版本前缀即可，NoteOne 会拼接 `/chat/completions` 和 `/
 
 ### 接入 MCP
 
-macOS 设置页可为 Claude Code 或 Cursor 写入 MCP 配置。手动配置示例：
+登录云账号后，在 macOS 设置页打开 MCP 安装入口，选择 Claude Code 或 Cursor。应用生成的配置仅保存云服务地址与钥匙串查找信息；每次工具调用从钥匙串读取账号凭据，并访问该账号的云端资料。安装说明见 [云端使用](docs/CLOUD.md)。
 
-```jsonc
-{
-  "mcpServers": {
-    "noteone": {
-      "command": "npx",
-      "args": ["tsx", "src/mcp.ts"],
-      "cwd": "/path/to/noteone/server",
-      "env": {
-        "DATABASE_URL": "postgresql://...",
-        "QWEN_API_KEY": "...",
-        "QWEN_BASE_URL": "...",
-        "QWEN_MODEL": "..."
-      }
-    }
-  }
-}
-```
-
-MCP 提供 `list_notes`、`get_note`、`create_note`、`update_note`、`delete_note`、`restore_note`、`search_notes` 和 `list_tags`。`create_note` 可接收 `source_app`，并自动添加 `#prompt` 和 `#{app}` 标签。
+MCP 提供 `list_notes`、`get_note`、`create_note`、`update_note`、`delete_note`、`restore_note`、`search_notes` 和 `list_tags`。工具写入也会同步到同一账号的客户端。
 
 ## 存储与安全
 
-- 内嵌服务默认只监听 `127.0.0.1`，App 使用内部 JWT 调用 localhost API。
-- 如果主动将 `HOST` 绑定到非回环地址，必须设置至少 16 位的 `NOTEONE_ACCESS_TOKEN`。
+- 客户端通过 HTTPS 连接云服务，设备凭据由系统凭据库保护。
+- 本机缓存、待传编辑与冲突草稿按云服务和用户账号保存，退出登录保留待传内容。
 - 链接抓取会拦截私网、回环、CGNAT、链路本地和云元数据地址。
 - 上传文件使用 UUID 命名、扩展名白名单和路径穿越检查。
 - 闹闹的本地文件工具不提供通用 shell，只能访问 `~/Documents`、`~/Desktop` 和 `~/Downloads`。

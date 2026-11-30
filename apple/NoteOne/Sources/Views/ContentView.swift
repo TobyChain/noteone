@@ -8,7 +8,7 @@ extension Notification.Name {
 }
 
 enum AppTab: Int, CaseIterable {
-    case farView, newLore, oldEcho, capture, notty, reports, settings
+    case farView, newLore, oldEcho, capture, notty, reports, todos, conflicts, settings
 }
 
 struct ContentView: View {
@@ -71,6 +71,22 @@ struct ContentView: View {
                 Label(L("报告", "Reports"), systemImage: "chart.bar.doc.horizontal")
             }
             .tag(AppTab.reports)
+
+            NavigationStack {
+                TodoListView()
+            }
+            .tabItem {
+                Label(L("待办", "Todos"), systemImage: "checklist")
+            }
+            .tag(AppTab.todos)
+
+            NavigationStack {
+                ConflictDraftsView()
+            }
+            .tabItem {
+                Label(L("同步草稿", "Sync Drafts"), systemImage: "doc.on.doc")
+            }
+            .tag(AppTab.conflicts)
 
             NavigationStack {
                 UnifiedSettingsView()
