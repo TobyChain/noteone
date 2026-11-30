@@ -59,7 +59,17 @@ macOS App 启动后会拉起内嵌服务，通过 `/auth/local` 创建或复用�
 
 ## 快速开始
 
-### 系统要求
+### 各平台下载
+
+| 平台 | 当前状态 | 下载入口 |
+|---|---|---|
+| macOS | 已提供安装包 | [GitHub Releases](https://github.com/TobyChain/noteone/releases/latest) |
+| iPhone、iPad | 公开安装规划中 | TestFlight 入口待发布 |
+| 安卓手机、平板 | 通用适配规划中 | 签名 APK 待发布 |
+
+安装方法、版本校验与平台进度见 [下载说明](docs/DOWNLOADS.md)。完整多端云同步属于后续版本目标。
+
+### macOS 系统要求
 
 - Apple Silicon Mac
 - macOS 14 或更高版本

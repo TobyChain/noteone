@@ -59,7 +59,17 @@ See [Architecture](docs/ARCHITECTURE.md) for the detailed design.
 
 ## Getting Started
 
-### Requirements
+### Platform Downloads
+
+| Platform | Current status | Download |
+|---|---|---|
+| macOS | Installers available | [GitHub Releases](https://github.com/TobyChain/noteone/releases/latest) |
+| iPhone and iPad | Public installation planned | TestFlight link pending |
+| Android phones and tablets | Native support planned | Signed APK pending |
+
+See [Download instructions](docs/DOWNLOADS.md) for installation, checksums, and platform availability. Full cross-device cloud sync is planned for a future release.
+
+### macOS Requirements
 
 - Apple Silicon Mac
 - macOS 14 or newer
