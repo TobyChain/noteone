@@ -30,7 +30,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "3130E3A435458D823B24EDAD"
-               BuildableName = "NoteOne.app"
+               BuildableName = "NoteOne_macOS.app"
                BlueprintName = "NoteOne_macOS"
                ReferencedContainer = "container:NoteOne.xcodeproj">
             </BuildableReference>
@@ -47,7 +47,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "3130E3A435458D823B24EDAD"
-            BuildableName = "NoteOne.app"
+            BuildableName = "NoteOne_macOS.app"
             BlueprintName = "NoteOne_macOS"
             ReferencedContainer = "container:NoteOne.xcodeproj">
          </BuildableReference>
@@ -83,7 +83,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "3130E3A435458D823B24EDAD"
-            BuildableName = "NoteOne.app"
+            BuildableName = "NoteOne_macOS.app"
             BlueprintName = "NoteOne_macOS"
             ReferencedContainer = "container:NoteOne.xcodeproj">
          </BuildableReference>
@@ -100,7 +100,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "3130E3A435458D823B24EDAD"
-            BuildableName = "NoteOne.app"
+            BuildableName = "NoteOne_macOS.app"
             BlueprintName = "NoteOne_macOS"
             ReferencedContainer = "container:NoteOne.xcodeproj">
          </BuildableReference>

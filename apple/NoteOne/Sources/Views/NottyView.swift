@@ -617,12 +617,8 @@ private struct ChatBubble: View, Equatable {
             }
         }
         Button {
-            #if os(macOS)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(message.content, forType: .string)
-            #elseif os(iOS)
-            UIPasteboard.general.string = message.content
-            #endif
         } label: {
             Label(L("复制", "Copy"), systemImage: "doc.on.doc")
         }

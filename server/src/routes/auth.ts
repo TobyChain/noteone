@@ -9,6 +9,7 @@ import { timingSafeEqual } from "node:crypto";
 const router = Router();
 const LOCAL_USER_NAME = "本地用户";
 const LOCAL_USER_IDENTITY = "local-default";
+const BROWSER_EXTENSION_ORIGIN = "chrome-extension://klnilnogefcmllekfkihccmpngjkkljh";
 
 function issueToken(userId: string): string {
   return jwt.sign({ userId }, config.jwtSecret, { expiresIn: "30d" });
@@ -17,7 +18,9 @@ function issueToken(userId: string): string {
 function hasAccess(req: import("express").Request): boolean {
   if (config.isLoopbackHost || config.trustExternalLoopbackBinding) {
     const origin = req.header("origin");
-    return !origin || origin.startsWith("chrome-extension://");
+    // Native clients do not send Origin. Browser requests carry a browser-set
+    // Origin and only the fixed NoteOne extension identity may open a session.
+    return !origin || origin === BROWSER_EXTENSION_ORIGIN;
   }
   const provided = req.header("x-noteone-access-token") || "";
   if (!provided || !config.accessToken) return false;

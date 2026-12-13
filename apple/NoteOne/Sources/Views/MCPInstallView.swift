@@ -1,6 +1,7 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+import Darwin
 #endif
 
 #if os(macOS)
@@ -24,15 +25,25 @@ struct MCPInstallView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Server 路径")
-                    .font(.headline)
-                HStack {
-                    TextField("/path/to/noteone/server", text: $serverPath)
-                        .textFieldStyle(.roundedBorder)
-                    #if os(macOS)
-                    Button("选择…") { pickFolder() }
-                    #endif
+            if hasEmbeddedServer {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("使用应用内置 MCP", systemImage: "checkmark.shield.fill")
+                        .font(.headline)
+                    Text("配置只包含应用资源与本地数据路径，不复制 API Key。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("源码 Server 路径")
+                        .font(.headline)
+                    HStack {
+                        TextField("/path/to/noteone/server", text: $serverPath)
+                            .textFieldStyle(.roundedBorder)
+                        #if os(macOS)
+                        Button("选择…") { pickFolder() }
+                        #endif
+                    }
                 }
             }
 
@@ -41,7 +52,7 @@ struct MCPInstallView: View {
             VStack(spacing: 12) {
                 installRow(
                     title: "Claude Code",
-                    subtitle: "写入 ~/.claude/settings.json",
+                    subtitle: "写入 ~/.claude.json",
                     icon: "terminal",
                     buttonLabel: "安装",
                     action: installClaudeCode
@@ -113,46 +124,70 @@ struct MCPInstallView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "选择 NoteOne Server 目录（包含 .env 的目录）"
+        panel.message = "选择 NoteOne Server 目录（包含 src/mcp.ts）"
         if panel.runModal() == .OK, let url = panel.url {
             serverPath = url.path(percentEncoded: false)
         }
     }
     #endif
 
+    private var hasEmbeddedServer: Bool {
+        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("server") else { return false }
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent("server.mjs").path)
+    }
+
     private func buildServerConfig() -> [String: Any]? {
+        if hasEmbeddedServer {
+            return buildEmbeddedServerConfig()
+        }
+
         guard !serverPath.isEmpty else {
             showStatus("请先选择 Server 路径", error: true)
             return nil
         }
 
-        let envPath = (serverPath as NSString).appendingPathComponent(".env")
-        guard FileManager.default.fileExists(atPath: envPath) else {
-            showStatus("未找到 .env 文件，请确认路径正确", error: true)
+        let sourcePath = (serverPath as NSString).appendingPathComponent("src/mcp.ts")
+        guard FileManager.default.fileExists(atPath: sourcePath) else {
+            showStatus("未找到 src/mcp.ts，请确认路径正确", error: true)
             return nil
         }
-
-        let envVars = readEnvFile(at: envPath)
-        var env: [String: String] = [:]
-        if let v = envVars["DATABASE_URL"] { env["DATABASE_URL"] = v }
-        if let v = envVars["QWEN_API_KEY"] { env["QWEN_API_KEY"] = v }
-        if let v = envVars["QWEN_BASE_URL"] { env["QWEN_BASE_URL"] = v }
-        // MCP_USER_ID is no longer needed: the server auto-resolves the local
-        // user (first row in users by createdAt) when the env var is absent.
 
         return [
             "command": "npx",
             "args": ["tsx", "src/mcp.ts"],
             "cwd": serverPath,
-            "env": env,
+        ]
+    }
+
+    private func buildEmbeddedServerConfig() -> [String: Any]? {
+        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("server") else {
+            showStatus("无法定位应用内置资源", error: true)
+            return nil
+        }
+
+        let fm = FileManager.default
+        let node = dir.appendingPathComponent("node")
+        let mcp = dir.appendingPathComponent("mcp.mjs")
+        guard fm.isExecutableFile(atPath: node.path), fm.fileExists(atPath: mcp.path) else {
+            showStatus("应用内置 MCP 资源不完整，请重新安装 NoteOne", error: true)
+            return nil
+        }
+
+        return [
+            "command": node.path,
+            "args": [mcp.path],
+            "cwd": dir.path,
+            "env": [
+                "NOTEONE_API_URL": "http://127.0.0.1:3000",
+            ],
         ]
     }
 
     private func installClaudeCode() {
         guard let config = buildServerConfig() else { return }
-        let dir = FileManager.default.homeDirectoryForCurrentUser.path + "/.claude"
-        let path = dir + "/settings.json"
-        writeConfig(at: path, rootKey: "mcpServers", serverName: "noteone", config: config, ensureDir: dir)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = home + "/.claude.json"
+        writeConfig(at: path, rootKey: "mcpServers", serverName: "noteone", config: config, ensureDir: home)
     }
 
     private func installCursor() {
@@ -189,9 +224,21 @@ struct MCPInstallView: View {
         }
 
         var root: [String: Any] = [:]
-        if let data = fm.contents(atPath: path),
-           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            root = existing
+        if fm.fileExists(atPath: path) {
+            guard let existingData = fm.contents(atPath: path) else {
+                showStatus("无法读取现有配置，已停止写入", error: true)
+                return
+            }
+            do {
+                guard let existing = try JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+                    showStatus("现有配置不是 JSON 对象，已停止写入", error: true)
+                    return
+                }
+                root = existing
+            } catch {
+                showStatus("现有配置 JSON 已损坏，已停止写入", error: true)
+                return
+            }
         }
 
         var servers = root[rootKey] as? [String: Any] ?? [:]
@@ -204,25 +251,45 @@ struct MCPInstallView: View {
         }
 
         do {
-            try data.write(to: URL(fileURLWithPath: path))
+            try writeAtomically(data, to: path)
             showStatus("已安装到 \(path)", error: false)
         } catch {
             showStatus("写入失败: \(error.localizedDescription)", error: true)
         }
     }
 
-    private func readEnvFile(at path: String) -> [String: String] {
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return [:] }
-        var result: [String: String] = [:]
-        for line in content.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-            let parts = trimmed.split(separator: "=", maxSplits: 1)
-            if parts.count == 2 {
-                result[String(parts[0])] = String(parts[1])
+    private func writeAtomically(_ data: Data, to path: String) throws {
+        let fm = FileManager.default
+        let destination = URL(fileURLWithPath: path)
+        let temp = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
+        guard fm.createFile(
+            atPath: temp.path,
+            contents: data,
+            attributes: [.posixPermissions: 0o600]
+        ) else {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError)
+        }
+
+        defer { try? fm.removeItem(at: temp) }
+        let handle = try FileHandle(forWritingTo: temp)
+        try handle.synchronize()
+        try handle.close()
+
+        let renameResult = temp.path.withCString { source in
+            path.withCString { destination in
+                Darwin.rename(source, destination)
             }
         }
-        return result
+        guard renameResult == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+
+        let attributes = try fm.attributesOfItem(atPath: path)
+        let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue
+        guard permissions == 0o600 else {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)
+        }
     }
 
     private func showStatus(_ message: String, error: Bool) {

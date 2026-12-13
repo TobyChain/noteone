@@ -361,7 +361,7 @@ struct MainSplitView: View {
             let stats = try await APIClient.shared.getStats()
             if stats.totalNotes == 0 {
                 _ = try await APIClient.shared.createNote(
-                    CreateNoteRequest(content: "这是壹识的往事模块，用于收藏和管理你的笔记。\n\n你可以通过全局快捷键（默认 Cmd+Shift+O）或 iOS 分享扩展随手记录所见所闻，闹闹会自动为你打标、摘要和向量化。\n\n\"问渠那得清如许？为有源头活水来。\"")
+                    CreateNoteRequest(content: "这是壹识的往事模块，用于收藏和管理你的笔记。\n\n你可以通过全局快捷键（默认 Cmd+Shift+O）、拖拽或浏览器扩展随手记录所见所闻，闹闹会自动为你打标、摘要和向量化。\n\n\"问渠那得清如许？为有源头活水来。\"")
                 )
             }
             UserDefaults.standard.set(true, forKey: seedNoteCreatedKey)

@@ -42,23 +42,93 @@ jobs:
           npm run test:run
           npm run test:integration
 
-      - name: Test Apple clients
+      - name: Test macOS client
         working-directory: apple
         run: |
           xcodegen generate
           xcodebuild -quiet test -project NoteOne.xcodeproj -scheme NoteOne_macOS \
             -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO
-          simulator_id="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/{print $2; exit}')"
-          test -n "$simulator_id" || { echo "No available iPhone simulator" >&2; exit 1; }
-          xcodebuild -quiet test -project NoteOne.xcodeproj -scheme NoteOne_iOS \
-            -destination "platform=iOS Simulator,id=$simulator_id" CODE_SIGNING_ALLOWED=NO
 
       - name: Build DMG
         run: bash scripts/package-dmg.sh dist
 
       - name: Verify artifact
+        shell: bash
         run: |
-          test -f dist/NoteOne.dmg
+          set -euo pipefail
+          dmg="dist/NoteOne.dmg"
+          test -f "$dmg"
+          hdiutil verify "$dmg"
+          mount_dir="$(mktemp -d)"
+          smoke_data="$(mktemp -d)"
+          mcp_data="$(mktemp -d)"
+          server_pid=""
+          mcp_pid=""
+          cleanup() {
+            if [[ -n "$mcp_pid" ]]; then
+              kill "$mcp_pid" 2>/dev/null || true
+              wait "$mcp_pid" 2>/dev/null || true
+            fi
+            if [[ -n "$server_pid" ]]; then
+              kill "$server_pid" 2>/dev/null || true
+              wait "$server_pid" 2>/dev/null || true
+            fi
+            hdiutil detach "$mount_dir" -quiet 2>/dev/null || true
+            rm -rf "$mount_dir" "$smoke_data" "$mcp_data"
+          }
+          trap cleanup EXIT
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg" >/dev/null
+          app="$mount_dir/NoteOne.app"
+          node="$app/Contents/Resources/server/node"
+          server="$app/Contents/Resources/server/server.mjs"
+          mcp="$app/Contents/Resources/server/mcp.mjs"
+          test -x "$app/Contents/MacOS/NoteOne"
+          test -x "$node"
+          test -f "$server"
+          test -f "$mcp"
+          "$node" --check "$mcp"
+          codesign --verify --deep --strict "$app"
+          NOTEONE_DATA_DIR="$smoke_data" PORT=30991 NODE_ENV=production \
+            NOTEONE_MIGRATIONS_DIR="$app/Contents/Resources/server/drizzle" \
+            NOTEONE_PUBLIC_DIR="$app/Contents/Resources/server/public" \
+            NEWLORE_SCHEMA_PATH="$app/Contents/Resources/server/config.schema.json" \
+            NEWLORE_DATA_DIR="$app/Contents/Resources/server/data" \
+            "$node" "$server" >"$smoke_data/server.log" 2>&1 &
+          server_pid="$!"
+          healthy=false
+          for _ in {1..40}; do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat "$smoke_data/server.log"
+              exit 1
+            fi
+            if curl --fail --silent http://127.0.0.1:30991/health >/dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 0.5
+          done
+          if [[ "$healthy" != true ]]; then
+            cat "$smoke_data/server.log"
+            exit 1
+          fi
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}' | \
+            NOTEONE_API_URL="http://127.0.0.1:30991" \
+            "$node" "$mcp" >"$mcp_data/stdout.log" 2>"$mcp_data/stderr.log" &
+          mcp_pid="$!"
+          for _ in {1..40}; do
+            if grep -q '"name":"noteone"' "$mcp_data/stdout.log"; then
+              break
+            fi
+            if ! kill -0 "$mcp_pid" 2>/dev/null; then
+              cat "$mcp_data/stderr.log" >&2
+              exit 1
+            fi
+            sleep 0.25
+          done
+          grep -q '"name":"noteone"' "$mcp_data/stdout.log"
+          kill "$mcp_pid" 2>/dev/null || true
+          wait "$mcp_pid" 2>/dev/null || true
+          mcp_pid=""
           shasum -a 256 dist/NoteOne.dmg | tee dist/NoteOne.dmg.sha256
 
       - name: Publish GitHub Release
@@ -66,14 +136,14 @@ jobs:
         with:
           name: NoteOne ${{ github.ref_name }}
           body: |
-            开源个人知识系统，内嵌 Node 运行时与 PGlite 数据库，无需外部依赖，首次启动自动建库。
+            本机优先的 macOS 开源顺手记工具，内嵌 Node 运行时与 PGlite 数据库，无需外部依赖。
 
             ## 本次更新
 
-            - 新增高见（FarView）：最近 7 天全局话题热度 Top 10，过滤噪声词，展示来源构成与代表内容。
-            - 统一模块命名与导航：高见（FarView）→ 新知（NewLore）→ 往事（OldEcho）。
-            - 优化全局顺手记：⌘⇧O 唤起、首次权限说明、自动填入选中文本。
-            - 修复高见与新知的自然日/时区口径。
+            - 产品范围回归 macOS 本机优先，移除移动客户端与多端发布路径。
+            - 保留顺手记、AI 静默整理、新知、高见、MCP 与浏览器扩展。
+            - 简化离线队列与 Apple 工程，仅保留 macOS 应用和测试目标。
+            - 加强发布产物校验，验证 DMG、应用签名和内嵌服务健康状态。
 
             ## 安装说明
 
@@ -85,25 +155,3 @@ jobs:
             dist/NoteOne.dmg.sha256
           fail_on_unmatched_files: true
           generate_release_notes: true
-
-      - name: Update Homebrew cask on main
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          sha256="$(shasum -a 256 dist/NoteOne.dmg | awk '{print $1}')"
-          git fetch origin main
-          git switch -C main origin/main
-          ruby - "$version" "$sha256" <<'RUBY'
-          path = "homebrew/Casks/noteone.rb"
-          version, sha256 = ARGV
-          content = File.read(path)
-          content.sub!(/version "[^"]+"/, "version \"#{version}\"")
-          content.sub!(/sha256 "[0-9a-f]+"/, "sha256 \"#{sha256}\"")
-          File.write(path, content)
-          RUBY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add homebrew/Casks/noteone.rb
-          git diff --cached --quiet || git commit -m "chore: update homebrew cask to ${GITHUB_REF_NAME}"
-          git push origin main

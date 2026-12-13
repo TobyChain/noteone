@@ -3,13 +3,14 @@
 > 问渠那得清如许？为有源头活水来。
 > —— 朱熹《观书有感》
 
-壹识是一个以 AI 为内核的个人知识系统。
+壹识是一款本机优先、面向 macOS 的开源顺手记工具。数据默认留在本机，AI 负责整理与检索。
 
 - **捕获 → 整理**：随手记下所见所闻，AI 静默打标、摘要、向量化
 - **闹闹（Notty）**：核心 Agent，可调度本地终端、定时任务、新知补充等工具
 - **新知（NewLore）**：每日扫遍 arXiv / GitHub / 官方博客 / 独立笔耕 / 会议论文 / 微信公众号，生成科技前沿日报
 - **高见（FarView）**：汇总多源内容，计算最近 7 天内热度最高的 10 个有效话题
 - **MCP**：让 Claude / Cursor 等外部 AI 直连你的笔记库
+- **浏览器扩展**：从 Chrome 捕获当前网页、选中文本、图片、视频和链接
 
 [中文](README.md) · [English](README.en.md) · [License](#license)
 
@@ -22,7 +23,8 @@
 
 | 模块 | 能力 |
 |---|---|
-| **顺手捕获** | macOS 全局快捷键悬浮窗 / iOS Share Extension / 拖拽。自动抓取 URL、标题、选中文本、剪贴板图片 |
+| **顺手捕获** | macOS 全局快捷键悬浮窗 / 拖拽。自动抓取 URL、标题、选中文本、剪贴板图片 |
+| **浏览器扩展** | Chrome Manifest V3 扩展通过工具栏、快捷键或右键菜单，把网页、选中文本和媒体写入本机 NoteOne |
 | **AI 静默整理** | 异步流水线：抓链接正文 → 生成标题与一句话摘要 → 四维度打标（format/topic/domain/module）→ 向量化入库 |
 | **往事（OldEcho，笔记）** | 时间分组列表 + 语义搜索（不可用时全文降级）+ 标签筛选；完整分页加载；一键新建笔记；每条附 AI 摘要、来源、作者、标签 |
 | **闹闹（Notty）** | 三层上下文管理 + doom-loop 检测 + 工具调用持久化 + Markdown 渲染。可调本地终端、定时任务、新知补充、联网检索等工具 |
@@ -41,7 +43,7 @@
 ```
                           壹识 NoteOne
   ┌──────────────────────────────────────────────────────────────┐
-  │                        客户端 (SwiftUI)                        │
+  │                    macOS 客户端 (SwiftUI)                      │
   │                                                               │
   │  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐     │
   │  │  高见    │  │  新知    │  │  往事    │  │  记一条  │     │
@@ -50,7 +52,7 @@
   │       └─────────────┴─────────────┴─────────────┘            │
   │                  设置 · 报告 · 垃圾箱                          │
   └────────────────────────┬──────────────────────────────────────┘
-                           │ HTTPS (JWT)
+                           │ 本机 HTTP (JWT)
   ┌────────────────────────┴──────────────────────────────────────┐
   │                   REST API (Express 5 + TypeScript)            │
   │                                                                │
@@ -76,6 +78,8 @@
 ```
 
 详细架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+浏览器扩展通过 `http://localhost:3000` 接入同一本机数据空间；外部 AI 通过 MCP 直连笔记库。
 
 ### 安装
 
@@ -159,7 +163,7 @@ npm test                   # Vitest
 
 无需注册或登录账号。App 会先启动本机服务，再通过 `POST /auth/local` 打开唯一的本地数据空间；该接口返回的 JWT 仅用于保护 App 与 localhost 服务之间的内部调用。笔记、标签、对话和设置默认持久化在 `~/Library/Application Support/NoteOne`。
 
-#### Apple 客户端
+#### macOS 客户端
 
 ```bash
 # 需先安装 XcodeGen
@@ -167,11 +171,20 @@ cd apple && xcodegen generate
 open NoteOne.xcodeproj
 ```
 
-要求 Xcode 16 / iOS 17 / macOS 14 / Swift 6。详见 [apple/README.md](apple/README.md)。
+要求 Xcode 16 / macOS 14 / Swift 6。详见 [apple/README.md](apple/README.md)。
 
 - macOS App 固定连接内嵌的 `http://localhost:3000` 服务
 - 无账号和登录流程：启动时自动打开本地数据空间
 - macOS 全局快捷键无需辅助功能权限；自动复制其他 App 的选中文本时才需要该权限。首次启动会说明用途，系统权限仅按需请求
+
+#### 浏览器扩展
+
+1. 启动 NoteOne macOS App，确认本机服务运行在 `http://localhost:3000`。
+2. 打开 Chrome 的 `chrome://extensions`，启用开发者模式。
+3. 选择「加载已解压的扩展程序」，载入仓库的 `browser-extension/` 目录。
+
+扩展支持工具栏弹窗、`Command+Shift+O` 和右键菜单捕获；数据写入桌面 App 使用的同一本机数据空间。
+扩展清单带有固定身份，服务端仅接受该身份申请本地会话，其他扩展来源会被拒绝。
 
 ### 使用
 
@@ -203,7 +216,7 @@ open NoteOne.xcodeproj
 > 海内存知己，天涯若比邻。
 > —— 王勃《送杜少府之任蜀州》
 
-macOS 设置中可一键写入 Claude Code / Cursor 配置。手动配置示例（内嵌 MCP，直连 DB）：
+macOS 设置中可一键写入 Claude Code / Cursor 配置。DMG 版本直接使用 App 内的 `server/node` 与 `server/mcp.mjs`，配置不会复制 `.env` 或 API Key。源码运行的手动配置如下：
 
 ```jsonc
 {
@@ -211,13 +224,7 @@ macOS 设置中可一键写入 Claude Code / Cursor 配置。手动配置示例�
     "noteone": {
       "command": "npx",
       "args": ["tsx", "src/mcp.ts"],
-      "cwd": "/path/to/noteone/server",
-      "env": {
-        "DATABASE_URL": "postgresql://...",
-        "QWEN_API_KEY": "...",
-        "QWEN_BASE_URL": "...",
-        "QWEN_MODEL": "..."
-      }
+      "cwd": "/path/to/noteone/server"
     }
   }
 }
@@ -243,7 +250,7 @@ macOS 设置中可一键写入 Claude Code / Cursor 配置。手动配置示例�
 
 ```
 noteone/
-├── apple/                      # iOS + macOS SwiftUI 客户端
+├── apple/                      # macOS SwiftUI 客户端
 │   ├── NoteOne/Sources/        #   Models · Views · Services · Theme
 │   └── README.md               #   构建说明
 ├── server/                     # REST API + 内嵌 MCP（Express 5 + TS）

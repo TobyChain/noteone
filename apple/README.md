@@ -1,12 +1,12 @@
-# NoteOne Apple Client
+# NoteOne macOS Client
 
-iOS + macOS SwiftUI 客户端，单工程双平台。
+本机优先的 macOS SwiftUI 客户端，内嵌 NoteOne server 与 PGlite 数据库。
 
 ## 要求
 
 - Xcode 16+
 - Swift 6（启用 strict concurrency）
-- 部署目标：iOS 17+ / macOS 14+
+- 部署目标：macOS 14+
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)（用于从 `project.yml` 生成 `.xcodeproj`）或直接用已 commit 的 `NoteOne.xcodeproj`
 
 ## 生成工程文件
@@ -25,25 +25,13 @@ open NoteOne.xcodeproj
 ## 构建
 
 ```bash
-# macOS
 xcodebuild -project NoteOne.xcodeproj -scheme NoteOne_macOS -configuration Debug build
-
-# iOS
-xcodebuild -project NoteOne.xcodeproj -scheme NoteOne_iOS -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' build
-
-# 单元测试
-xcodebuild test -project NoteOne.xcodeproj -scheme NoteOne_macOS \
-  -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO
-xcodebuild test -project NoteOne.xcodeproj -scheme NoteOne_iOS \
-  -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
 ```
 
 ## 配置
 
-- DEBUG 默认连 `http://localhost:3000`，Release 默认连 `https://api.noteone.app`
-- 在「设置 → 服务器」可修改 baseURL
-- DEBUG 登录页提供"开发者快速登录"按钮（需后端 `ENABLE_DEV_LOGIN=true`）
+- App 连接内嵌的 `http://localhost:3000` 服务
+- 启动时自动打开唯一的本地数据空间，无需注册或登录
 - macOS 全局快捷键（默认 Cmd+Shift+O 弹出"顺手记"窗口）本身无需辅助功能权限；自动获取其他 App 的选中文本时才需要该权限
 
 ## 工程结构
@@ -58,11 +46,8 @@ apple/
 │   │   ├── Views/                  # 主视图（MainSplitView/MainSidebar/NottyView/NoteListView/...）
 │   │   └── Theme/                  # 配色 + Design Tokens
 │   ├── Resources/Assets.xcassets   # 图标资源
-│   ├── Info.plist
-│   └── NoteOne.entitlements
-├── NoteOneShareExtension/         # iOS Share Extension（系统分享菜单捕获）
-├── Project.swift                  # Tuist 工程定义
-├── project.yml                    # Tuist 配置
+│   └── Info.plist
+├── project.yml                    # XcodeGen 配置
 └── NoteOne.xcodeproj/             # 已生成的 Xcode 工程
 ```
 
@@ -72,9 +57,9 @@ apple/
 |------|------|
 | `MainSplitView` | macOS 主壳：NavigationSplitView 三栏（sidebar + center + Notty drawer） |
 | `MainSidebar` | macOS 侧边栏：高见（FarView）→ 新知（NewLore）→ 往事（OldEcho）+ 垃圾箱/设置入口 |
-| `NoteListView` | iOS 笔记列表 + 工具栏"+"新建按钮 |
+| `NoteListView` | 笔记列表 + 工具栏"+"新建按钮 |
 | `NoteDetailView` | 笔记详情 + 编辑 + 元信息 |
-| `CaptureView` | "顺手记"捕获面板（macOS 悬浮窗 / iOS sheet） |
+| `CaptureView` | "顺手记"捕获面板（macOS 悬浮窗） |
 | `NottyView` | 闹闹对话主界面 + 工具调用渲染 + 新知补充进度条 |
 | `SettingsView` | 设置面板：AI 模型 / 新知配置 / 微信抓取 / 数据导出 |
 | `NewLoreReportListView` / `NewLoreReportDetailView` | 新知日报列表 + 详情 |

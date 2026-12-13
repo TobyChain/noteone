@@ -76,9 +76,7 @@ struct NewLoreConfigSheet: View {
 
             NewLoreConfigWebContent()
         }
-        #if os(macOS)
         .frame(minWidth: 600, minHeight: 720)
-        #endif
     }
 }
 
@@ -95,14 +93,7 @@ private struct NewLoreConfigWebView {
     }
 }
 
-#if os(macOS)
 extension NewLoreConfigWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView { makeWebView() }
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
-#else
-extension NewLoreConfigWebView: UIViewRepresentable {
-    func makeUIView(context: Context) -> WKWebView { makeWebView() }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-}
-#endif

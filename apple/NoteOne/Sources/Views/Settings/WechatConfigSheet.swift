@@ -87,9 +87,7 @@ struct WechatConfigSheet: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        #if os(macOS)
         .frame(minWidth: 560, minHeight: 680)
-        #endif
         .task {
             await loadConfigURL()
             await refreshHealth()
@@ -170,14 +168,7 @@ private struct WechatWebView {
     }
 }
 
-#if os(macOS)
 extension WechatWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView { makeWebView() }
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
-#else
-extension WechatWebView: UIViewRepresentable {
-    func makeUIView(context: Context) -> WKWebView { makeWebView() }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-}
-#endif

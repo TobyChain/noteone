@@ -1,152 +1,151 @@
 import Foundation
 
-/// An image captured by the Share Extension, pending upload + note creation.
-struct PendingImage: Codable, Sendable {
-    let caption: String
-    let fileName: String  // file stored under the shared share-images directory
+extension Notification.Name {
+    static let syncQueueChanged = Notification.Name("syncQueueChanged")
+}
+
+struct SyncQueueStorageError: LocalizedError, Sendable {
+    let message: String
+
+    var errorDescription: String? { message }
 }
 
 actor SyncQueue {
     static let shared = SyncQueue()
 
-    private let appGroupId = "group.com.noteone.app"
-    private let pendingNotesKey = "pendingNotes"
     private let fileURL: URL
-    private let imageQueueURL: URL
-    private let shareImagesDir: URL
     private var queue: [CreateNoteRequest] = []
-    private var imageQueue: [PendingImage] = []
     private var lastSyncError: String?
     private var lastSyncedAt: Date?
+    private var didLoadQueue = false
+    private var isFlushing = false
 
     private init() {
         let fm = FileManager.default
-        // Prefer the shared App Group container so state is consistent across
-        // the main app and the Share Extension; fall back to Application Support.
-        let dir: URL
-        if let container = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
-            dir = container.appendingPathComponent("NoteOne", isDirectory: true)
-        } else {
-            dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("NoteOne", isDirectory: true)
-        }
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("NoteOne", isDirectory: true)
         self.fileURL = dir.appendingPathComponent("sync_queue.json")
-        self.imageQueueURL = dir.appendingPathComponent("image_queue.json")
-        self.shareImagesDir = dir.appendingPathComponent("share-images", isDirectory: true)
-        try? fm.createDirectory(at: shareImagesDir, withIntermediateDirectories: true)
     }
 
     func warmUp() {
-        loadFromDisk()
-        drainSharedPending()
-    }
-
-    func enqueue(_ request: CreateNoteRequest) {
-        queue.append(request)
-        saveToDisk()
-    }
-
-    /// Pull notes captured by the iOS Share Extension (written to App Group UserDefaults)
-    /// into the unified queue so the main app actually syncs them.
-    private func drainSharedPending() {
-        guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
-        let pending = defaults.array(forKey: pendingNotesKey) as? [[String: String]] ?? []
-        guard !pending.isEmpty else { return }
-
-        for entry in pending {
-            // Image entries carry a file reference instead of inline content.
-            if let imagePath = entry["imagePath"], !imagePath.isEmpty {
-                imageQueue.append(PendingImage(
-                    caption: entry["content"] ?? "[图片]",
-                    fileName: imagePath
-                ))
-                continue
-            }
-            guard let content = entry["content"], !content.isEmpty else { continue }
-            let url = entry["sourceUrl"]
-            queue.append(CreateNoteRequest(
-                content: content,
-                contentType: entry["contentType"] ?? "text",
-                sourceUrl: (url?.isEmpty == false) ? url : nil
-            ))
+        do {
+            try ensureQueueLoaded()
+        } catch {
+            lastSyncError = error.localizedDescription
         }
-        defaults.removeObject(forKey: pendingNotesKey)
-        saveToDisk()
+        publishStatusChange()
     }
 
-    /// Flush queued notes (and pending images) to the server. Returns count synced.
+    func enqueue(_ request: CreateNoteRequest) throws {
+        do {
+            try ensureQueueLoaded()
+        } catch {
+            lastSyncError = error.localizedDescription
+            publishStatusChange()
+            throw error
+        }
+
+        queue.append(request)
+        do {
+            try saveToDisk()
+            lastSyncError = nil
+            publishStatusChange()
+        } catch {
+            queue.removeLast()
+            let storageError = makeStorageError(error)
+            lastSyncError = storageError.localizedDescription
+            publishStatusChange()
+            throw storageError
+        }
+    }
+
+    /// Flush queued notes to the local server. Returns the number synced.
     @discardableResult
     func flush() async -> Int {
-        drainSharedPending()
+        do {
+            try ensureQueueLoaded()
+        } catch {
+            lastSyncError = error.localizedDescription
+            publishStatusChange()
+            return 0
+        }
+        guard !isFlushing else { return 0 }
+
+        isFlushing = true
+        defer { isFlushing = false }
+
         var synced = 0
         lastSyncError = nil
 
-        // 1) Image notes: upload the file, then create an image note; delete file on success.
-        if !imageQueue.isEmpty {
-            var remainingImages: [PendingImage] = []
-            for item in imageQueue {
-                let fileURL = shareImagesDir.appendingPathComponent(item.fileName)
-                guard let data = try? Data(contentsOf: fileURL) else {
-                    continue  // file gone — drop the entry
-                }
-                do {
-                    let imageUrl = try await APIClient.shared.uploadImage(
-                        data: data, mimeType: "image/png", fileName: item.fileName
-                    )
-                    _ = try await APIClient.shared.createNote(CreateNoteRequest(
-                        content: item.caption.isEmpty ? "[图片]" : item.caption,
-                        contentType: "image",
-                        sourceUrl: imageUrl
-                    ))
-                    try? FileManager.default.removeItem(at: fileURL)
-                    synced += 1
-                } catch {
-                    lastSyncError = error.localizedDescription
-                    remainingImages.append(item)
-                }
+        while let item = queue.first {
+            do {
+                _ = try await APIClient.shared.createNote(item)
+            } catch {
+                lastSyncError = error.localizedDescription
+                break
             }
-            imageQueue = remainingImages
+
+            queue.removeFirst()
+            do {
+                try saveToDisk()
+                synced += 1
+                lastSyncedAt = Date()
+            } catch {
+                queue.insert(item, at: 0)
+                lastSyncError = makeStorageError(error).localizedDescription
+                break
+            }
         }
 
-        // 2) Text/link notes.
-        if !queue.isEmpty {
-            var failed: [CreateNoteRequest] = []
-            for item in queue {
-                do {
-                    _ = try await APIClient.shared.createNote(item)
-                    synced += 1
-                } catch {
-                    lastSyncError = error.localizedDescription
-                    failed.append(item)
-                }
-            }
-            queue = failed
-        }
-
-        saveToDisk()
-        if synced > 0 { lastSyncedAt = Date() }
+        publishStatusChange()
         return synced
     }
 
-    var pendingCount: Int { queue.count + imageQueue.count }
+    var pendingCount: Int { queue.count }
 
     func status() -> SyncStatus {
         SyncStatus(pendingCount: pendingCount, lastError: lastSyncError, lastSyncedAt: lastSyncedAt)
     }
 
-    private func loadFromDisk() {
-        if let data = try? Data(contentsOf: fileURL) {
-            queue = (try? JSONDecoder().decode([CreateNoteRequest].self, from: data)) ?? []
+    private func ensureQueueLoaded() throws {
+        guard !didLoadQueue else { return }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            queue = []
+            didLoadQueue = true
+            return
         }
-        if let data = try? Data(contentsOf: imageQueueURL) {
-            imageQueue = (try? JSONDecoder().decode([PendingImage].self, from: data)) ?? []
+
+        do {
+            let data = try Data(contentsOf: fileURL)
+            queue = try JSONDecoder().decode([CreateNoteRequest].self, from: data)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            didLoadQueue = true
+        } catch {
+            throw makeStorageError(error)
         }
     }
 
-    private func saveToDisk() {
-        try? JSONEncoder().encode(queue).write(to: fileURL)
-        try? JSONEncoder().encode(imageQueue).write(to: imageQueueURL)
+    private func saveToDisk() throws {
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let data = try JSONEncoder().encode(queue)
+        try data.write(to: fileURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+
+    private func makeStorageError(_ error: Error) -> SyncQueueStorageError {
+        SyncQueueStorageError(message: L(
+            "无法保存离线队列：\(error.localizedDescription)",
+            "Could not save the offline queue: \(error.localizedDescription)"
+        ))
+    }
+
+    private func publishStatusChange() {
+        Task { @MainActor in
+            NotificationCenter.default.post(name: .syncQueueChanged, object: nil)
+        }
     }
 }
 

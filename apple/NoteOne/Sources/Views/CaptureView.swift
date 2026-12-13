@@ -1,10 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
-#if os(macOS)
 import AppKit
-#else
-import UIKit
-#endif
 
 extension Notification.Name {
     static let noteCreated = Notification.Name("noteCreated")
@@ -48,27 +44,20 @@ struct CaptureView: View {
     var body: some View {
         ZStack {
             contentView
-                #if os(macOS)
                 .background(
                     RoundedRectangle(cornerRadius: 12)
                         .fill(Color(nsColor: .windowBackgroundColor))
                         .shadow(color: .black.opacity(0.15), radius: 20, x: 0, y: 8)
                 )
-                #endif
 
             if showSuccess {
                 successOverlay
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
-        #if os(macOS)
         .frame(width: 460)
         .animation(.spring(response: 0.4, dampingFraction: 0.7), value: showSuccess)
         .animation(.easeInOut(duration: 0.2), value: showEmptyHint)
-        #else
-        .animation(.spring(response: 0.4, dampingFraction: 0.7), value: showSuccess)
-        .animation(.easeInOut(duration: 0.2), value: showEmptyHint)
-        #endif
     }
 
     private var contentView: some View {
@@ -139,12 +128,10 @@ struct CaptureView: View {
                         .font(.caption)
                         .foregroundStyle(Color.inkSecondary)
                     Spacer()
-                    #if os(macOS)
                     Button(L("打开权限设置", "Open Settings")) {
                         PermissionCoordinator.shared.openAccessibilitySettings()
                     }
                     .buttonStyle(.link)
-                    #endif
                     Button { self.captureNotice = nil } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(Color.inkTertiary)
@@ -172,17 +159,11 @@ struct CaptureView: View {
                 .padding(16)
         }
         .padding(.bottom, 8)
-        #if os(iOS)
-        .padding(.horizontal, 4)
-        #endif
         .navigationTitle(L("记一条", "Capture"))
         .onDrop(of: [.image, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
         .onAppear { handleInitialPayload() }
-        .onReceive(NotificationCenter.default.publisher(for: .droppedPayloadReady)) { _ in
-            Task { await consumeDropPayload() }
-        }
         .onReceive(NotificationCenter.default.publisher(for: .captureEditorFocusRequested)) { _ in
             editorIsFocused = true
         }
@@ -207,7 +188,6 @@ struct CaptureView: View {
                     .truncationMode(.middle)
                     .frame(maxWidth: 120)
             }
-            #if os(macOS)
             if let onDismiss {
                 Button { onDismiss() } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -217,7 +197,6 @@ struct CaptureView: View {
                 .buttonStyle(.plain)
                 .help(L("关闭", "Close"))
             }
-            #endif
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -227,7 +206,6 @@ struct CaptureView: View {
 
     @ViewBuilder
     private var textEditorArea: some View {
-        #if os(macOS)
         TextField(
             "",
             text: $content,
@@ -242,24 +220,6 @@ struct CaptureView: View {
         .frame(minHeight: 100, alignment: .topLeading)
         .padding(10)
         .background(textEditorBackground)
-        #else
-        ZStack(alignment: .topLeading) {
-            if content.isEmpty {
-                Text(L("粘贴链接、输入文本或拖拽内容到这里...", "Paste a URL, type text, or drag content here..."))
-                    .foregroundStyle(Color.inkTertiary)
-                    .font(.body)
-                    .padding(.top, 8)
-                    .padding(.leading, 12)
-                    .allowsHitTesting(false)
-            }
-            TextEditor(text: $content)
-                .scrollContentBackground(.hidden)
-                .font(.body)
-                .frame(minHeight: 100)
-        }
-        .padding(4)
-        .background(textEditorBackground)
-        #endif
     }
 
     private var textEditorBackground: some View {
@@ -295,12 +255,10 @@ struct CaptureView: View {
 
     private var bottomBar: some View {
         HStack {
-            #if os(macOS)
             Button(L("取消", "Cancel")) { onDismiss?() }
                 .keyboardShortcut(.escape)
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.inkSecondary)
-            #endif
 
             Spacer()
 
@@ -312,9 +270,7 @@ struct CaptureView: View {
                         .font(.subheadline.bold())
                 }
             }
-            #if os(macOS)
             .keyboardShortcut(.return)
-            #endif
             .disabled(!canSave)
             .buttonStyle(.borderedProminent)
             .controlSize(.regular)
@@ -333,14 +289,10 @@ struct CaptureView: View {
                 .foregroundStyle(Color.ink)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        #if os(macOS)
         .background(
             RoundedRectangle(cornerRadius: 12)
                 .fill(.ultraThinMaterial)
         )
-        #else
-        .background(.ultraThinMaterial)
-        #endif
     }
 
     // MARK: - Image preview
@@ -348,15 +300,9 @@ struct CaptureView: View {
     @ViewBuilder
     private func imagePreview(_ data: Data) -> some View {
         Group {
-            #if os(macOS)
             if let img = NSImage(data: data) {
                 Image(nsImage: img).resizable().scaledToFit()
             }
-            #else
-            if let img = UIImage(data: data) {
-                Image(uiImage: img).resizable().scaledToFit()
-            }
-            #endif
         }
         .frame(maxHeight: 140)
         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -386,26 +332,10 @@ struct CaptureView: View {
         if let title = initialSourceTitle, !title.isEmpty, !content.isEmpty {
             content = "[\(title)]\n\n\(content)"
         }
-        Task { await consumeDropPayload() }
-        #if os(macOS)
         if allowsClipboardFallback { editorIsFocused = true }
-        #endif
-    }
-
-    private func consumeDropPayload() async {
-        guard let pending = await DropPayloadStore.shared.consume() else { return }
-        await MainActor.run {
-            // Never clobber something the user already typed — the hotkey panel delivers
-            // its captured payload asynchronously, a beat after the editor is visible.
-            if let data = pending.imageData { imageData = data }
-            if let text = pending.text, !text.isEmpty, content.isEmpty { content = text }
-            if let src = pending.sourceUrl, !src.isEmpty, sourceUrl.isEmpty { sourceUrl = src }
-            editorIsFocused = true
-        }
     }
 
     private func pasteFromClipboard() {
-        #if os(macOS)
         let pb = NSPasteboard.general
         if let text = pb.string(forType: .string), content.isEmpty {
             content = text
@@ -417,7 +347,6 @@ struct CaptureView: View {
                 imageData = png
             }
         }
-        #endif
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -495,9 +424,15 @@ struct CaptureView: View {
                         content: caption,
                         sourceUrl: urlField.isEmpty ? nil : urlField
                     )
-                    await SyncQueue.shared.enqueue(request)
-                    await MainActor.run {
-                        queuedForSync = true
+                    do {
+                        try await SyncQueue.shared.enqueue(request)
+                        await MainActor.run {
+                            queuedForSync = true
+                        }
+                    } catch {
+                        await MainActor.run {
+                            captureError = L("离线保存失败: ", "Offline save failed: ") + error.localizedDescription
+                        }
                     }
                 } else {
                     await MainActor.run {
@@ -521,7 +456,6 @@ struct CaptureView: View {
     }
 }
 
-#if os(macOS)
 private extension NSImage {
     func pngData() -> Data? {
         guard let tiff = tiffRepresentation,
@@ -529,4 +463,3 @@ private extension NSImage {
         return rep.representation(using: .png, properties: [:])
     }
 }
-#endif

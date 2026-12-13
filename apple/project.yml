@@ -2,7 +2,6 @@ name: NoteOne
 options:
   bundleIdPrefix: com.noteone
   deploymentTarget:
-    iOS: "17.0"
     macOS: "14.0"
   xcodeVersion: "16.0"
 
@@ -14,18 +13,18 @@ settings:
     CODE_SIGNING_ALLOWED: "NO"
 
 targets:
-  NoteOne:
+  NoteOne_macOS:
     type: application
-    platform: [iOS, macOS]
+    platform: macOS
     sources:
       - path: NoteOne/Sources
       - path: NoteOne/Resources/Assets.xcassets
     settings:
       base:
+        PRODUCT_NAME: NoteOne
         PRODUCT_BUNDLE_IDENTIFIER: com.noteone.app
-        MARKETING_VERSION: "0.2.4"
-        CURRENT_PROJECT_VERSION: "6"
-        CODE_SIGN_ENTITLEMENTS: NoteOne/NoteOne.entitlements
+        MARKETING_VERSION: "0.3.0"
+        CURRENT_PROJECT_VERSION: "9"
     info:
       path: NoteOne/Info.plist
       properties:
@@ -39,8 +38,7 @@ targets:
             localhost:
               NSExceptionAllowsInsecureHTTPLoads: true
               NSIncludesSubdomains: true
-        # Advertise NoteOne as a legal Drag & Drop target for these UTIs (iPadOS Slide-Over /
-        # Dock drop, iOS share-sheet drop). Actual handling is via SwiftUI .onDrop on root.
+        # Accept these item types when users drag material into the macOS capture view.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Text
             CFBundleTypeRole: Editor
@@ -65,33 +63,6 @@ targets:
               - public.movie
         LSSupportsOpeningDocumentsInPlace: true
         NSAppleEventsUsageDescription: NoteOne reads the current browser page only when you invoke Quick Capture.
-    entitlements:
-      path: NoteOne/NoteOne.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.noteone.app
-
-  NoteOneShareExtension:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: NoteOneShareExtension/Sources
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.noteone.app.share
-        CODE_SIGN_ENTITLEMENTS: NoteOneShareExtension/ShareExtension.entitlements
-    entitlements:
-      path: NoteOneShareExtension/ShareExtension.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.noteone.app
-    info:
-      path: NoteOneShareExtension/Info.plist
-      properties:
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.share-services
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
-
   NoteOneTests_macOS:
     type: bundle.unit-test
     platform: macOS
@@ -103,18 +74,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.noteone.app.tests.macos
         GENERATE_INFOPLIST_FILE: YES
-
-  NoteOneTests_iOS:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: NoteOneTests
-    dependencies:
-      - target: NoteOne_iOS
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.noteone.app.tests.ios
-        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/NoteOne.app/Contents/MacOS/NoteOne"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 
 schemes:
   NoteOne_macOS:
@@ -125,15 +86,3 @@ schemes:
     test:
       targets:
         - NoteOneTests_macOS
-  NoteOne_iOS:
-    build:
-      targets:
-        NoteOne_iOS: all
-        NoteOneTests_iOS: [test]
-    test:
-      targets:
-        - NoteOneTests_iOS
-  NoteOneShareExtension:
-    build:
-      targets:
-        NoteOneShareExtension: all

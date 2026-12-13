@@ -135,11 +135,7 @@ struct ReportsView: View {
             .disabled(isGenerating)
         }
         .padding()
-        #if os(iOS)
-        .background(Color(.systemGroupedBackground))
-        #else
         .background(Color(nsColor: .windowBackgroundColor))
-        #endif
         .onChange(of: selectedStyle) { _, new in UserDefaults.standard.reportStyle = new }
         .onChange(of: selectedDepth) { _, new in UserDefaults.standard.reportDepth = new }
     }
@@ -246,18 +242,10 @@ struct ReportDetailView: View {
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
-            #if os(iOS)
-            .background(Color(.systemBackground))
-            #else
             .background(Color(nsColor: .textBackgroundColor))
-            #endif
 
             if let html = report.htmlContent {
-                #if os(iOS)
-                WebView(htmlContent: html)
-                #elseif os(macOS)
                 WebViewMac(htmlContent: html)
-                #endif
             } else {
                 Spacer()
                 VStack(spacing: 12) {
@@ -285,32 +273,6 @@ struct ReportDetailView: View {
     }
 }
 
-// MARK: - WKWebView Wrapper
-#if os(iOS)
-struct WebView: UIViewRepresentable {
-    let htmlContent: String
-
-    func makeCoordinator() -> ExternalLinkCoordinator { ExternalLinkCoordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.isOpaque = false
-        webView.backgroundColor = .systemBackground
-        webView.scrollView.backgroundColor = .systemBackground
-        webView.navigationDelegate = context.coordinator
-        return webView
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        webView.loadHTMLString(htmlContent, baseURL: nil)
-    }
-}
-#endif
-
-// MARK: - macOS WebView variant
-#if os(macOS)
 struct WebViewMac: NSViewRepresentable {
     let htmlContent: String
 
@@ -329,17 +291,12 @@ struct WebViewMac: NSViewRepresentable {
         webView.loadHTMLString(htmlContent, baseURL: nil)
     }
 }
-#endif
 
 class ExternalLinkCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url,
            url.scheme == "http" || url.scheme == "https" {
-            #if os(macOS)
             NSWorkspace.shared.open(url)
-            #else
-            UIApplication.shared.open(url)
-            #endif
             decisionHandler(.cancel)
             return
         }
@@ -348,11 +305,7 @@ class ExternalLinkCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https" {
-            #if os(macOS)
             NSWorkspace.shared.open(url)
-            #else
-            UIApplication.shared.open(url)
-            #endif
         }
         return nil
     }

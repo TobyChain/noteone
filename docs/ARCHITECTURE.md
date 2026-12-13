@@ -24,15 +24,16 @@
 
 ## 1. 系统总览
 
-NoteOne 由三个主要运行组件组成：
+NoteOne 是本机优先的 macOS 开源顺手记工具，由四个主要运行组件组成：
 
 | 组件 | 目录 | 运行形态 |
 |------|------|----------|
-| Apple 客户端 | `apple/` | iOS / macOS SwiftUI（Swift 6，iOS 17 / macOS 14） |
+| macOS 客户端 | `apple/` | macOS SwiftUI（Swift 6，macOS 14） |
 | REST API + 内嵌 MCP | `server/` | Node.js / Express 5（`:3000`，MCP 见 §7.1） |
 | 数据库 | docker-compose | PostgreSQL 16 + pgvector（`127.0.0.1:5432`） |
+| 浏览器扩展 | `browser-extension/` | Chrome Manifest V3，本机捕获入口 |
 
-数据流：桌面 App 经本机 HTTP+JWT、远程客户端经 HTTPS+JWT 访问 REST API；笔记创建后由后端**异步流水线**抓取链接、打标、摘要、向量化；外部 AI 经 MCP 读写笔记。
+数据流：macOS App 与浏览器扩展经本机 HTTP+JWT 访问 REST API；笔记创建后由后端**异步流水线**抓取链接、打标、摘要、向量化；外部 AI 经 MCP 读写笔记。
 
 ---
 
@@ -245,23 +246,21 @@ test/                集成测试辅助(db.ts / setup.ts)
 
 ---
 
-## 8. Apple 客户端（`apple/NoteOne/Sources/`）
+## 8. macOS 客户端与浏览器扩展
 
-**Bundle**：主 App `com.noteone.app`，分享扩展 `com.noteone.app.share`，App Group `group.com.noteone.app`。
+**Bundle**：macOS App `com.noteone.app`。
 
 ### 8.1 文件清单
 - **Models/**：`Note`（含 `ContentType` / `NoteStatus`） · `Tag`(`TagDimension`) · `NoteTag` · `ChatMessage`(会话模型) · `NoteDragPayload`(Transferable 拖出) · `AuthModels`。
-- **Views/**：`ContentView`(根 split/tab + iOS 顶层 onDrop) · `CaptureView`(统一录入,图文+剪贴板+拖拽+离线兜底) · `NoteListView`(分时段分组+轮询+语义搜索+NoteRowView 可拖) · `NoteDetailView`(详情+AIProcessing/Failed/Trashed 三态 banner+FlowTags+懒分块) · `NottyView`(会话 UI+SessionListPopover+ChatBubble) · `SettingsView`(主题/本地数据/服务器/快捷键/LLM/统计/标签) · `TrashView`(恢复/永久删/清空) · `MCPInstallView`(macOS 一键装 MCP)。
-- **Services/**：`APIClient`(actor，全部 API) · `LocalSessionService`(@MainActor，在服务健康后建立内部本地会话，失败可重试) · `SyncQueue`(actor，离线队列+消化 App Group 共享待传) · `DropPayloadStore`(actor，跨视图拖拽内存中转)。
+- **Views/**：`ContentView`(根 split view) · `CaptureView`(统一录入,图文+剪贴板+拖拽+离线兜底) · `NoteListView`(分时段分组+轮询+语义搜索+NoteRowView 可拖) · `NoteDetailView`(详情+AIProcessing/Failed/Trashed 三态 banner+FlowTags+懒分块) · `NottyView`(会话 UI+SessionListPopover+ChatBubble) · `SettingsView`(主题/本地数据/服务器/快捷键/LLM/统计/标签) · `TrashView`(恢复/永久删/清空) · `MCPInstallView`(macOS 一键装 MCP)。
+- **Services/**：`APIClient`(actor，全部 API) · `LocalSessionService`(@MainActor，在服务健康后建立内部本地会话，失败可重试) · `SyncQueue`(actor，本机离线队列)。
 - **macOS/**：`HotkeyManager`(Carbon 全局快捷键+辅助功能选区读取+定向复制回退+浏览器 meta 捕获) · `PermissionCoordinator`(一次性权限说明与状态协调) · `FloatingCaptureWindow`(可拖拽、可关闭的标准 NSWindow)。
 - **Theme/**：`Theme`(system/light/dark + 命名色板)。
 
 ### 8.2 捕获流
 - **macOS**：`⌘⇧O`(默认) → Carbon hotkey 记录源 App → 优先通过 Accessibility 读取选区，失败时向源进程定向发送 `⌘C` 并确认剪贴板变化 → 抓浏览器 URL+标题与剪贴板图片 → `FloatingCaptureWindow` 内 `CaptureView` 预填 → 保存。
-- **iOS 手动**：「记一条」Tab → CaptureView（无剪贴板自动读，检查 DropPayloadStore）。
-- **iOS Share Extension**：分享菜单 → 写 App Group `UserDefaults["pendingNotes"]` + 图片落 `share-images/` → 主 App 激活 `SyncQueue.drainSharedPending()` → `flush()` 补传。
-- **iOS 拖入**：顶层 `.onDrop([.image,.url,.plainText])`（image>url>text）→ DropPayloadStore → 通知切到「记一条」Tab。
 - **拖出**：`NoteRowView.draggable(NoteDragPayload)`，导出标题+摘要+正文+引用纯文本。
+- **浏览器扩展**：弹窗、`⌘⇧O` 或右键菜单 → 读取当前页、选中文本或媒体 → `/auth/local` 打开本地数据空间 → `POST /api/notes` 写入笔记。
 
 ### 8.3 客户端状态可视化
 - 笔记 `pending_ai`：列表脉冲 sparkle，详情「Notty 正在细品…」，详情每 2s 轮询直至状态变化；列表有 pending 时每 3s 轮询。
@@ -270,7 +269,11 @@ test/                集成测试辅助(db.ts / setup.ts)
 - 标签按维度配色：format 蓝 / topic 绿 / domain 橙 / module 紫。
 
 ### 8.4 构建系统
-`NoteOne.xcodeproj` 为日常实际构建工程；`Project.swift`(Tuist) 与 `project.yml`(XcodeGen) 为等价生成清单（早期生成用，当前未驱动构建）。iOS 17 / macOS 14，Swift 6 严格并发。
+`apple/project.yml` 是发布构建的工程源，XcodeGen 生成已提交的 `NoteOne.xcodeproj`；本地开发和发布流程均以生成后的 macOS scheme 构建。macOS 14，Swift 6 严格并发。
+
+### 8.5 浏览器扩展实现
+
+`browser-extension/` 已实现 Chrome Manifest V3 扩展。`background.js` 负责快捷键、右键菜单、本地会话与 API 写入；`popup.js` 负责工具栏捕获；`manifest.json` 仅授权 `http://localhost:3000/*`。
 
 ---
 
@@ -323,7 +326,7 @@ test/                集成测试辅助(db.ts / setup.ts)
 | `services/url-guard.test.ts` | 全 IPv4/IPv6 私网段、DNS 多记录、失败用例 |
 | `services/upload-cleanup.test.ts` | 路径穿越、UUID 校验、批量删除 |
 
-iteration 6 记录：`tsc` 通过，`vitest run` 54 用例全绿，macOS + iOS 两端 `xcodebuild` 均 BUILD SUCCEEDED。
+iteration 6 的历史验证记录已归档在 `docs/history/`；当前发布范围以本页的 macOS 架构为准。
 
 ---
 
@@ -332,7 +335,5 @@ iteration 6 记录：`tsc` 通过，`vitest run` 54 用例全绿，macOS + iOS �
 1. **用户 LLM `apiKey` 明文落库**：存于 `users.settings` jsonb；GET 与导出已脱敏，但 DB 内未加密 → 应加静态加密。
 2. **内嵌 MCP `list_tags` 缺 `user_id` 过滤**：单用户自托管下无碍，多用户需补。
 3. **客户端「服务器」设置项未实际生效**：`SettingsView` 的服务器地址字段当前不调 `APIClient.configure`。
-4. **iOS 笔记拖出仅文本**：`NoteDragPayload` 只导出文本表征；图片原图拖出需加 `FileRepresentation` + 先下载。
-5. **iPhone 跨 App「长按上滑即记」**：受系统限制，最完整入口仍是 Share Extension；拖拽路径主要服务 iPad / 未来 visionOS。
-6. **MCP `source_app` 自动识别**：当前由调用方 AI 显式填；可读 MCP `clientInfo` 做 fallback。
-7. **静默整理引擎 / 混合检索 / 写作模式 UI / 浏览器扩展 / prompt 收藏柜视图**：设计文档中规划，尚未实现。
+4. **MCP `source_app` 自动识别**：当前由调用方 AI 显式填；可读 MCP `clientInfo` 做 fallback。
+5. **静默整理引擎 / 混合检索 / 写作模式 UI / prompt 收藏柜视图**：设计文档中规划，尚未实现。

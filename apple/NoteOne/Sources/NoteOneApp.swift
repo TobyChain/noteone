@@ -7,20 +7,21 @@ struct NoteOneApp: App {
     @State private var syncStatus: SyncStatus?
     @AppStorage("appTheme") private var selectedTheme: String = AppTheme.system.rawValue
     @Environment(\.scenePhase) private var scenePhase
-    #if os(macOS)
     @StateObject private var hotkeyManager = HotkeyManager.shared
     @StateObject private var permissionCoordinator = PermissionCoordinator.shared
     @State private var updateInfo: UpdateInfo?
     @State private var showUpdateAlert = false
     @State private var showPermissionOnboarding = false
-    #endif
 
     private var theme: AppTheme {
         AppTheme(rawValue: selectedTheme) ?? .system
     }
 
     private func syncPending() async {
-        guard localSession.state == .ready else { return }
+        guard localSession.state == .ready else {
+            syncStatus = await SyncQueue.shared.status()
+            return
+        }
         let synced = await SyncQueue.shared.flush()
         syncStatus = await SyncQueue.shared.status()
         if synced > 0 {
@@ -30,7 +31,25 @@ struct NoteOneApp: App {
         }
     }
 
-    #if os(macOS)
+    private func retryPendingAfterServiceRecovery() async {
+        guard await SyncQueue.shared.pendingCount > 0 else {
+            syncStatus = await SyncQueue.shared.status()
+            return
+        }
+
+        do {
+            try await ServerLauncher.shared.ensureRunning()
+        } catch {
+            localSession.reportStartupFailure(error.localizedDescription)
+            return
+        }
+
+        if localSession.state != .ready {
+            await localSession.prepareLocalSession()
+        }
+        await syncPending()
+    }
+
     /// Check GitHub Releases once at launch; only surface the alert when a newer build exists.
     private func checkForAppUpdate() async {
         // Delay so it doesn't race with server startup.
@@ -42,8 +61,6 @@ struct NoteOneApp: App {
             }
         }
     }
-    #endif
-
     var body: some Scene {
         WindowGroup {
             Group {
@@ -70,18 +87,32 @@ struct NoteOneApp: App {
                         .buttonStyle(.borderedProminent)
                     }
                 }
-                if let syncStatus, syncStatus.pendingCount > 0 {
+                if let syncStatus, syncStatus.pendingCount > 0 || syncStatus.lastError != nil {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(Color.accent)
-                    Text(L("待同步 \(syncStatus.pendingCount) 条", "\(syncStatus.pendingCount) pending sync"))
-                        .font(.caption)
-                    Spacer()
-                    Button(L("立即同步", "Sync Now")) {
-                        Task { await syncPending() }
+                    Image(systemName: syncStatus.lastError == nil
+                          ? "arrow.triangle.2.circlepath"
+                          : "exclamationmark.triangle.fill")
+                        .foregroundStyle(syncStatus.lastError == nil ? Color.accent : Color.danger)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if syncStatus.pendingCount > 0 {
+                            Text(L("待同步 \(syncStatus.pendingCount) 条", "\(syncStatus.pendingCount) pending sync"))
+                                .font(.caption)
+                        }
+                        if let lastError = syncStatus.lastError {
+                            Text(L("离线同步失败: ", "Offline sync failed: ") + lastError)
+                                .font(.caption)
+                                .foregroundStyle(Color.danger)
+                                .lineLimit(2)
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    Spacer()
+                    if syncStatus.pendingCount > 0 {
+                        Button(L("立即同步", "Sync Now")) {
+                            Task { await retryPendingAfterServiceRecovery() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -90,32 +121,38 @@ struct NoteOneApp: App {
             }
             .applyTheme(theme)
             .environment(\.openURL, OpenURLAction { url in
-                #if os(macOS)
                 NSWorkspace.shared.open(url)
                 return .handled
-                #else
-                return .systemAction
-                #endif
             })
             .task {
                 guard !didStartBootstrap else { return }
                 didStartBootstrap = true
-                #if os(macOS)
                 hotkeyManager.register()
                 permissionCoordinator.refresh()
                 showPermissionOnboarding = permissionCoordinator.shouldPresentOnboarding
-                #endif
                 await bootstrap()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
-                    #if os(macOS)
                     permissionCoordinator.refresh()
-                    #endif
-                    Task { await syncPending() }
+                    Task { await retryPendingAfterServiceRecovery() }
                 }
             }
-            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: .syncQueueChanged)) { _ in
+                Task { syncStatus = await SyncQueue.shared.status() }
+            }
+            .task(id: syncStatus?.pendingCount ?? 0) {
+                guard (syncStatus?.pendingCount ?? 0) > 0 else { return }
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(5))
+                    } catch {
+                        return
+                    }
+                    await retryPendingAfterServiceRecovery()
+                    guard await SyncQueue.shared.pendingCount > 0 else { return }
+                }
+            }
             .sheet(isPresented: $showPermissionOnboarding) {
                 PermissionOnboardingView(coordinator: permissionCoordinator) {
                     showPermissionOnboarding = false
@@ -136,9 +173,7 @@ struct NoteOneApp: App {
                 hotkeyManager.unregister()
                 ServerLauncher.shared.terminate()
             }
-            #endif
         }
-        #if os(macOS)
         .defaultSize(width: 900, height: 600)
         .commands {
             CommandGroup(replacing: .textFormatting) {}
@@ -149,33 +184,28 @@ struct NoteOneApp: App {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             }
         }
-        #endif
 
-        #if os(macOS)
         Settings {
             UnifiedSettingsView()
                 .environmentObject(localSession)
         }
-        #endif
     }
 
     @MainActor
     private func bootstrap() async {
-        #if os(macOS)
+        await SyncQueue.shared.warmUp()
+        syncStatus = await SyncQueue.shared.status()
+
         do {
             try await ServerLauncher.shared.ensureRunning()
         } catch {
             localSession.reportStartupFailure(error.localizedDescription)
             return
         }
-        #endif
 
         await localSession.prepareLocalSession()
         guard localSession.state == .ready else { return }
-        await SyncQueue.shared.warmUp()
         await syncPending()
-        #if os(macOS)
         Task { await checkForAppUpdate() }
-        #endif
     }
 }

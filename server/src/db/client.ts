@@ -35,7 +35,8 @@ if (config.isEmbedded) {
       await pglite.exec("ALTER TYPE content_type ADD VALUE IF NOT EXISTS 'md'");
     } catch { /* already exists */ }
     await migrate(pgliteDb, { migrationsFolder });
-    console.log("[db] embedded PGlite ready at", join(config.dataDir, "db"));
+    // MCP uses stdout for JSON-RPC, so database diagnostics must stay on stderr.
+    console.error("[db] embedded PGlite ready at", join(config.dataDir, "db"));
   })();
 } else {
   db = drizzlePostgres(postgres(config.databaseUrl), { schema });

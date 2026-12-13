@@ -3,13 +3,14 @@
 > I saw the mountains so enchanting, I suppose the mountains see me the same.
 > —— Xin Qiji
 
-NoteOne is an AI-powered personal knowledge system.
+NoteOne is a local-first, open-source quick-capture tool for macOS. Your data stays on your Mac by default, while AI organizes and retrieves it.
 
 - **Capture → Organize**: Capture anything, AI silently tags / summarizes / embeds
 - **Notty (闹闹)**: Core agent — searches permitted local files, schedules tasks, and orchestrates the NewLore pipeline
 - **NewLore (新知)**: Daily scan of arXiv / GitHub / official blogs / conference papers / WeChat, curated HTML report
 - **FarView (高见)**: The ten hottest valid topics from the latest seven days across all collected sources
 - **MCP**: Claude / Cursor / Codex talk directly to your note database
+- **Browser extension**: Capture the current page, selected text, images, videos, and links from Chrome
 
 [中文](README.md) · [English](README.en.md) · [License](#license)
 
@@ -19,7 +20,8 @@ NoteOne is an AI-powered personal knowledge system.
 
 | Module | Capability |
 |---|---|
-| **Capture** | macOS global hotkey, iOS Share Extension, drag-and-drop. Auto-grabs URL, title, selected text, clipboard image |
+| **Capture** | macOS global hotkey and drag-and-drop. Auto-grabs URL, title, selected text, and clipboard images |
+| **Browser Extension** | Chrome Manifest V3 extension sends pages, selected text, and media to the local NoteOne service from the toolbar, keyboard shortcut, or context menu |
 | **AI Pipeline** | Async: fetch link → title/summary → 4-dim tagging → 1536-d embedding |
 | **OldEcho (往事)** | Time-grouped list, semantic search, tag filter, one-tap new note, AI summary cards |
 | **Notty (闹闹)** | 3-layer context mgmt, doom-loop detection, tool persistence, Markdown. Tools: terminal / cron / NewLore / web / notes |
@@ -35,7 +37,7 @@ NoteOne is an AI-powered personal knowledge system.
 ```
                           NoteOne · 壹识
   ┌──────────────────────────────────────────────────────────────┐
-  │                        Client (SwiftUI)                        │
+  │                    macOS Client (SwiftUI)                      │
   │                                                               │
   │  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐     │
   │  │ FarView  │  │ NewLore  │  │ OldEcho  │  │ Capture  │     │
@@ -44,7 +46,7 @@ NoteOne is an AI-powered personal knowledge system.
   │       └─────────────┴─────────────┴─────────────┘            │
   │                  Settings · Reports · Trash                    │
   └────────────────────────┬──────────────────────────────────────┘
-                           │ HTTPS (JWT)
+                           │ Local HTTP (JWT)
   ┌────────────────────────┴──────────────────────────────────────┐
   │                   REST API (Express 5 + TypeScript)            │
   │                                                                │
@@ -70,6 +72,8 @@ NoteOne is an AI-powered personal knowledge system.
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
+
+The browser extension uses `http://localhost:3000` and the same local data space. External AI clients access the note database through MCP.
 
 ### Quick Start
 
@@ -144,7 +148,7 @@ npm test                   # Vitest
 
 No registration or login is required. The app starts its localhost service first, then calls `POST /auth/local` to open the installation's single local data space. The returned JWT only protects internal calls between the app and its localhost service. Notes, tags, chats, and settings persist under `~/Library/Application Support/NoteOne`.
 
-#### Apple client
+#### macOS client
 
 ```bash
 # Requires XcodeGen
@@ -152,11 +156,20 @@ cd apple && xcodegen generate
 open NoteOne.xcodeproj
 ```
 
-Requires Xcode 16 / iOS 17 / macOS 14 / Swift 6. See [apple/README.md](apple/README.md).
+Requires Xcode 16 / macOS 14 / Swift 6. See [apple/README.md](apple/README.md).
 
 - The macOS app connects to its embedded service at `http://localhost:3000`
 - There is no account or login flow; startup opens the local data space automatically
 - The macOS global hotkey does not require Accessibility access; only automatic copying of selected text from another app needs it. The first launch explains why, and the system permission is requested only when needed
+
+#### Browser extension
+
+1. Start the NoteOne macOS app and confirm that its local service is running at `http://localhost:3000`.
+2. Open `chrome://extensions` in Chrome and enable Developer mode.
+3. Choose "Load unpacked" and select the repository's `browser-extension/` directory.
+
+The extension captures from its popup, `Command+Shift+O`, or the context menu. Captured content goes to the same local data space as the desktop app.
+The manifest carries a stable extension identity. The server only lets that identity open a local session and rejects other extension origins.
 
 ### Usage
 
@@ -182,7 +195,7 @@ WeChat crawling is built into the NoteOne server (`/api/wechat`). Open "Settings
 
 #### MCP integration
 
-macOS settings can one-click install into Claude Code / Cursor. Manual config (embedded MCP, direct DB):
+macOS settings can install into Claude Code / Cursor with one click. The DMG uses the bundled `server/node` and `server/mcp.mjs`; generated configs never copy `.env` values or API keys. For a source checkout, use:
 
 ```jsonc
 {
@@ -190,13 +203,7 @@ macOS settings can one-click install into Claude Code / Cursor. Manual config (e
     "noteone": {
       "command": "npx",
       "args": ["tsx", "src/mcp.ts"],
-      "cwd": "/path/to/noteone/server",
-      "env": {
-        "DATABASE_URL": "postgresql://...",
-        "QWEN_API_KEY": "...",
-        "QWEN_BASE_URL": "...",
-        "QWEN_MODEL": "..."
-      }
+      "cwd": "/path/to/noteone/server"
     }
   }
 }
@@ -219,7 +226,7 @@ Tools: `list_notes` · `get_note` · `create_note` · `update_note` · `delete_n
 
 | Layer | Choice |
 |-------|--------|
-| Client | SwiftUI (iOS 17 / macOS 14, Swift 6 strict concurrency) |
+| Client | SwiftUI (macOS 14, Swift 6 strict concurrency) |
 | Backend | Node.js + TypeScript, Express 5, Drizzle ORM |
 | DB | PGlite (WASM, embedded) / PostgreSQL 16 + pgvector |
 | AI | Any OpenAI-compatible API (chat temp 0.3, text-embedding-3-small 1536-d) |

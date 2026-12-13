@@ -12,17 +12,8 @@ struct NoteListView: View {
     @State private var nextCursor: String?
     private let pageSize = 50
 
-    #if os(macOS)
     @Binding var selectedNoteId: String?
     @Binding var notes: [Note]
-    #else
-    @State private var selectedNoteId: String?
-    @State private var notes: [Note] = []
-
-    init() {
-        _selectedNoteId = State(initialValue: nil)
-    }
-    #endif
 
     private var filteredNotes: [Note] {
         guard let filter = filterType else { return notes }
@@ -64,21 +55,8 @@ struct NoteListView: View {
             ForEach(groupedNotes, id: \.0) { section in
                 Section {
                     ForEach(section.1) { note in
-                        #if os(macOS)
                         NoteRowView(note: note)
                             .tag(note.id)
-                        #else
-                        NavigationLink(value: note.id) {
-                            NoteRowView(note: note)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                deleteNote(note)
-                            } label: {
-                                Label(L("垃圾箱", "Trash"), systemImage: "trash")
-                            }
-                        }
-                        #endif
                     }
                 } header: {
                     Text(LDateGroup(section.0))
@@ -97,30 +75,6 @@ struct NoteListView: View {
         .navigationTitle(L("往事", "OldEcho"))
         .searchable(text: $searchText, prompt: L("搜索往事...", "Search OldEcho..."))
         .onSubmit(of: .search) { search() }
-        #if !os(macOS)
-        .navigationDestination(for: String.self) { noteId in
-            NoteDetailView(noteId: noteId, initialNote: notes.first { $0.id == noteId })
-        }
-        .safeAreaInset(edge: .bottom) {
-            NavigationLink {
-                TrashView()
-            } label: {
-                HStack {
-                    Image(systemName: "trash")
-                    Text(L("垃圾箱", "Trash"))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(Color.inkTertiary)
-                }
-                .font(.subheadline)
-                .foregroundStyle(Color.inkSecondary)
-                .padding(.horizontal)
-                .padding(.vertical, 10)
-                .background(.ultraThinMaterial)
-            }
-        }
-        #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { showCreateNote = true } label: {
@@ -128,14 +82,12 @@ struct NoteListView: View {
                 }
                 .help(L("新建笔记", "New Note"))
             }
-            #if os(macOS)
             ToolbarItem(placement: .primaryAction) {
                 Button(action: { Task { await loadNotes() } }) {
                     Image(systemName: "arrow.clockwise")
                 }
                 .help(L("刷新笔记列表", "Refresh Notes"))
             }
-            #endif
             ToolbarItem(placement: .automatic) {
                 Menu {
                     Button {
@@ -184,14 +136,8 @@ struct NoteListView: View {
             }
         }
         .sheet(isPresented: $showCreateNote) {
-            #if os(macOS)
             CaptureView(onDismiss: { showCreateNote = false })
                 .frame(width: 480, height: 420)
-            #else
-            NavigationStack {
-                CaptureView(onDismiss: { showCreateNote = false })
-            }
-            #endif
         }
         .onReceive(NotificationCenter.default.publisher(for: .noteCreated)) { _ in
             Task {
@@ -254,20 +200,6 @@ struct NoteListView: View {
             hasMoreNotes = page.nextCursor != nil
         } catch {
             errorMessage = error.localizedDescription
-        }
-    }
-
-    private func deleteNote(_ note: Note) {
-        Task {
-            do {
-                try await APIClient.shared.deleteNote(id: note.id)
-                await MainActor.run {
-                    notes.removeAll { $0.id == note.id }
-                    if selectedNoteId == note.id { selectedNoteId = nil }
-                }
-            } catch {
-                errorMessage = error.localizedDescription
-            }
         }
     }
 

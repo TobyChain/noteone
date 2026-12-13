@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import "dotenv/config";
-import { db } from "./db/client.js";
+import { db, dbReady } from "./db/client.js";
 import { notes, noteTags, tags, users } from "./db/schema.js";
 import { eq, and, desc, inArray, ne, asc } from "drizzle-orm";
 import { processNote } from "./services/pipeline.js";
@@ -381,6 +381,7 @@ server.tool(
 );
 
 async function main() {
+  await dbReady();
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

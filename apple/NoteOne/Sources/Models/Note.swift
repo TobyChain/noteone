@@ -38,6 +38,7 @@ struct NoteTag: Codable, Sendable {
 }
 
 struct CreateNoteRequest: Codable, Sendable {
+    var clientRequestId: String = UUID().uuidString
     let content: String
     var contentType: String = "text"
     var title: String?

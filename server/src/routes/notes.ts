@@ -37,6 +37,7 @@ async function loadTagsForNotes(noteIds: string[]) {
 }
 
 const createNoteSchema = z.object({
+  clientRequestId: z.string().uuid().optional(),
   content: z.string().min(1),
   contentType: z.enum(["text", "image", "video", "link", "mixed", "html", "md"]).default("text"),
   title: z.string().optional(),
@@ -67,10 +68,27 @@ router.post("/", async (req: AuthRequest, res) => {
     return;
   }
 
-  const [note] = await db.insert(notes).values({
+  const { clientRequestId, ...noteData } = parsed.data;
+  const [inserted] = await db.insert(notes).values({
+    ...(clientRequestId ? { id: clientRequestId } : {}),
     userId: req.userId!,
-    ...parsed.data,
-  }).returning();
+    ...noteData,
+  }).onConflictDoNothing({ target: notes.id }).returning();
+
+  const note = inserted ?? (clientRequestId
+    ? await db.query.notes.findFirst({
+        where: and(eq(notes.id, clientRequestId), eq(notes.userId, req.userId!)),
+      })
+    : undefined);
+  if (!note) {
+    res.status(409).json({ error: "Note request id already belongs to another owner" });
+    return;
+  }
+
+  if (!inserted) {
+    res.status(200).json({ note });
+    return;
+  }
 
   if (note.contentType === "html" || note.contentType === "md") {
     db.update(notes).set({ status: "active", aiSummary: note.title ?? "" })

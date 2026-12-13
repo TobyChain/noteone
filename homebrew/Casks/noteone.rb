@@ -1,10 +1,10 @@
 cask "noteone" do
-  version "0.2.3"
-  sha256 "a657d754d6bcfb4604e8304fd7825bd8fe822407853bd05fd0dbbc93499fb4c0"
+  version "0.3.0"
+  sha256 "9f92d2850107e07307739972d7f5c85260d1181622bc4988fe11c77e88a89386"
 
   url "https://github.com/TobyChain/noteone/releases/download/v#{version}/NoteOne.dmg"
   name "NoteOne"
-  desc "AI 知识管理 · 新知日报 · 闹闹助手"
+  desc "本机优先的 macOS 开源顺手记工具"
   homepage "https://github.com/TobyChain/noteone"
 
   livecheck do

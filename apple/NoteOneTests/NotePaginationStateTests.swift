@@ -40,10 +40,6 @@ final class NotePaginationStateTests: XCTestCase {
         XCTAssertEqual(response.snapshot?.topics.first?.currentCount, 3)
     }
 
-    func testPrimaryTabsStartWithFarViewNewLoreOldEcho() {
-        XCTAssertEqual(Array(AppTab.allCases.prefix(3)), [.farView, .newLore, .oldEcho])
-    }
-
     #if os(macOS)
     /// The Carbon registration must preserve every supported AppKit modifier.
     func testHotkeyCarbonModifierMapping() {

@@ -127,7 +127,7 @@ describe("POST /auth/local", () => {
 
     it("allows an installed browser extension to open the local session", async () => {
         const res = await request(buildApp()).post("/auth/local")
-            .set("Origin", "chrome-extension://abcdefghijklmnop").send({});
+            .set("Origin", "chrome-extension://klnilnogefcmllekfkihccmpngjkkljh").send({});
         expect(res.status).toBe(200);
     });
 

@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "NoteOne Capture",
   "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyJ/rmAwoWKDeufu3LJeok3DIq50SwKJaXttykhn5L5J6VVxowzwkkI4gD+VTNZG9LO0WBwdfmCwbcztN0NkQLKb6Wf0yS0KO6SL27AcVbEfpmU1GaoVdmqBz/ru9xJM24wczFA3YCTnamq+tyv1TLIpKF7j555kw+7PbVGp62rGssDlzowbge7t5iS9gB1ECjMgBfvFgoGe9wDtVdUAYjksUyrpt87XV8cL1lsbZqylNivEGvh21Bw/5DxHYhNn6LTueS/1gGfDNTIL5osdduMqjI+xUOL8MMYLosbjroxlcqnuB11Ouaag3wqtO0h8pMg/clATdVJRH8pFwCF2gmQIDAQAB",
   "description": "一键捕获网页链接、选中文本和媒体到 NoteOne 笔记",
   "icons": {
     "16": "icons/icon16.png",

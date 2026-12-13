@@ -1,10 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
-#if os(macOS)
 import AppKit
-#else
-import UIKit
-#endif
 
 struct LLMPreset: Identifiable {
     let id: String
@@ -63,18 +59,6 @@ struct SettingsView: View {
     @State private var updateMessage: String?
     @State private var updateInfo: UpdateInfo?
     @State private var showUpdateAlert = false
-    #if !os(macOS)
-    @State private var exportedFileURL: URL?
-    @State private var showShareSheet = false
-    @State private var reportEnabled = UserDefaults.standard.reportEnabled
-    @State private var reportTime: Date = {
-        var comps = DateComponents()
-        comps.hour = UserDefaults.standard.reportHour
-        comps.minute = UserDefaults.standard.reportMinute
-        return Calendar.current.date(from: comps) ?? Date()
-    }()
-    #endif
-
     private var theme: AppTheme {
         AppTheme(rawValue: selectedTheme) ?? .system
     }
@@ -102,7 +86,6 @@ struct SettingsView: View {
                 }
             }
 
-            #if os(macOS)
             Section {
                 PermissionSettingsView()
             } header: {
@@ -114,13 +97,8 @@ struct SettingsView: View {
                     "The global hotkey does not need Accessibility access. Accessibility is used only to copy selected text from another app; NoteOne does not ask again on every launch after a denial."
                 ))
             }
-            #endif
 
             llmSection
-
-            #if !os(macOS)
-            reportSection
-            #endif
 
             integrationsSection
             statsSections
@@ -136,20 +114,12 @@ struct SettingsView: View {
         .alert(L("发现新版本", "New Version Available"), isPresented: $showUpdateAlert, presenting: updateInfo) { info in
             Button(L("下载安装包", "Download")) {
                 if let url = URL(string: info.downloadURL) {
-                    #if os(macOS)
                     NSWorkspace.shared.open(url)
-                    #else
-                    UIApplication.shared.open(url)
-                    #endif
                 }
             }
             Button(L("查看发布页", "Release Page")) {
                 if let url = URL(string: info.releasePage) {
-                    #if os(macOS)
                     NSWorkspace.shared.open(url)
-                    #else
-                    UIApplication.shared.open(url)
-                    #endif
                 }
             }
             Button(L("稍后提醒", "Later"), role: .cancel) {}
@@ -171,13 +141,6 @@ struct SettingsView: View {
         }) {
             WechatConfigSheet()
         }
-        #if !os(macOS)
-        .sheet(isPresented: $showShareSheet) {
-            if let url = exportedFileURL {
-                ShareSheet(items: [url])
-            }
-        }
-        #endif
         .task {
             do { stats = try await APIClient.shared.getStats() } catch { settingsError = error.localizedDescription }
             do {
@@ -192,12 +155,6 @@ struct SettingsView: View {
                 }
             } catch { settingsError = error.localizedDescription }
             await probeWechatHealth()
-            #if !os(macOS)
-            // Schedule report notification on first load if enabled
-            if reportEnabled {
-                await ReportScheduler.shared.schedule(hour: reportHour, minute: reportMinute)
-            }
-            #endif
         }
         .onChange(of: llmHasApiKey) { _, configured in
             if configured && !hasSeenOnboarding {
@@ -471,31 +428,6 @@ struct SettingsView: View {
         }
     }
 
-    #if !os(macOS)
-    private var reportSection: some View {
-        Section {
-            Toggle(L("启用每日报告", "Enable Daily Report"), isOn: $reportEnabled)
-            if reportEnabled {
-                DatePicker(L("推送时间", "Push Time"), selection: $reportTime, displayedComponents: .hourAndMinute)
-                    .onChange(of: reportTime) { _, _ in saveReportSchedule() }
-            }
-        } header: {
-            Label(L("每日报告", "Daily Report"), systemImage: "chart.bar.doc.horizontal")
-                .sectionHeaderStyle()
-        } footer: {
-            Text(L("Notty 会在指定时间提醒你生成今日灵感报告。报告风格和深度可在报告页面调整。", "Notty will remind you to generate today's inspiration report at the specified time. Report style and depth can be adjusted on the Reports page."))
-        }
-        .onChange(of: reportEnabled) { _, newValue in
-            UserDefaults.standard.reportEnabled = newValue
-            if newValue {
-                Task { await ReportScheduler.shared.schedule(hour: reportHour, minute: reportMinute) }
-            } else {
-                Task { await ReportScheduler.shared.cancel() }
-            }
-        }
-    }
-    #endif
-
     private var integrationsSection: some View {
         Section {
             Button {
@@ -683,12 +615,7 @@ struct SettingsView: View {
                 let url = try await APIClient.shared.exportData(includeSecrets: exportIncludesSecrets)
                 await MainActor.run {
                     isExporting = false
-                    #if os(macOS)
                     NSWorkspace.shared.activateFileViewerSelecting([url])
-                    #else
-                    exportedFileURL = url
-                    showShareSheet = true
-                    #endif
                 }
             } catch {
                 await MainActor.run {
@@ -714,7 +641,7 @@ struct SettingsView: View {
         importError = nil
         importSummary = nil
         Task {
-            // On iOS the picked URL is security-scoped; on macOS it's directly accessible.
+            // Imported archives stay security-scoped while the asynchronous import runs.
             let needsScope = url.startAccessingSecurityScopedResource()
             defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
             do {
@@ -775,21 +702,4 @@ struct SettingsView: View {
         }
     }
 
-    #if !os(macOS)
-    private var reportHour: Int {
-        Calendar.current.component(.hour, from: reportTime)
-    }
-
-    private var reportMinute: Int {
-        Calendar.current.component(.minute, from: reportTime)
-    }
-
-    private func saveReportSchedule() {
-        UserDefaults.standard.reportHour = reportHour
-        UserDefaults.standard.reportMinute = reportMinute
-        Task {
-            await ReportScheduler.shared.schedule(hour: reportHour, minute: reportMinute)
-        }
-    }
-    #endif
 }

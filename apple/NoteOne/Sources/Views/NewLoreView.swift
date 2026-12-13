@@ -25,18 +25,5 @@ struct NewLoreView: View {
             }
         }
         .navigationTitle(L("新知", "NewLore"))
-        #if os(iOS)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Picker("", selection: $subView) {
-                    ForEach(NewLoreSubView.allCases) { sub in
-                        Text(sub.localizedName).tag(sub)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 200)
-            }
-        }
-        #endif
     }
 }
