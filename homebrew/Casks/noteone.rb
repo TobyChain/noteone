@@ -1,10 +1,10 @@
 cask "noteone" do
   version "0.3.0"
-  sha256 "9f92d2850107e07307739972d7f5c85260d1181622bc4988fe11c77e88a89386"
+  sha256 "15bb5322ec8e81aacc12a8d2e1379d4d5716080da230e46a88027887c9fd17fe"
 
   url "https://github.com/TobyChain/noteone/releases/download/v#{version}/NoteOne.dmg"
   name "NoteOne"
-  desc "本机优先的 macOS 开源顺手记工具"
+  desc "本机优先的开源顺手记工具"
   homepage "https://github.com/TobyChain/noteone"
 
   livecheck do
@@ -12,12 +12,10 @@ cask "noteone" do
     strategy :github_latest
   end
 
-  depends_on macos: :sonoma
   depends_on arch: :arm64
+  depends_on macos: :sonoma
 
   app "NoteOne.app"
 
-  zap trash: [
-    "~/Library/Application Support/NoteOne",
-  ]
+  zap trash: "~/Library/Application Support/NoteOne"
 end
