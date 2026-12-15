@@ -1,11 +1,28 @@
 import Foundation
+import WebKit
 
+@MainActor
 enum MarkdownRenderer {
-    static func render(markdown: String, title: String? = nil) -> String {
-        let escapedMd = markdown
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "`", with: "\\`")
-            .replacingOccurrences(of: "$", with: "\\$")
+    /// Parse only the text node, in a script world separate from the note itself.
+    static let script: WKUserScript? = {
+        guard let url = Bundle.main.url(forResource: "marked.min", withExtension: "js", subdirectory: "Marked"),
+              let library = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let source = library + """
+
+        ;(() => {
+            const content = document.getElementById('content');
+            content.innerHTML = marked.parse(content.textContent);
+            content.removeAttribute('class');
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentEnd,
+                            forMainFrameOnly: true, in: .defaultClient)
+    }()
+
+    /// Keep plain text readable even if the bundled parser cannot load.
+    static func render(markdown: String) -> String {
+        let escapedMd = markdown.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
 
         return """
         <!DOCTYPE html>
@@ -13,7 +30,7 @@ enum MarkdownRenderer {
         <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>\(title ?? "")</title>
+        <meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
         <style>
         :root {
           --ink:#1a1c2c; --ink-2:#3b3f5c; --ink-3:#6c7395;
@@ -26,6 +43,10 @@ enum MarkdownRenderer {
         body { font-family:var(--sans); color:var(--ink); background:var(--paper);
                line-height:1.8; font-size:16px; padding:48px 56px; max-width:980px; margin:0 auto;
                -webkit-font-smoothing:antialiased; }
+        .source { white-space:pre-wrap; }
+        body { overflow-wrap:anywhere; }
+        @media (max-width: 680px) { body { padding:20px 18px; } }
+        #content > :first-child { margin-top:0; }
         h1,h2,h3,h4 { color:var(--ink); line-height:1.4; }
         h1 { font-size:28px; margin:0 0 24px; padding-bottom:10px; border-bottom:2px solid var(--line); }
         h2 { font-size:22px; margin:36px 0 16px; }
@@ -51,12 +72,7 @@ enum MarkdownRenderer {
         </style>
         </head>
         <body>
-        <div id="content"></div>
-        <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-        <script>
-        const md = `\(escapedMd)`;
-        document.getElementById('content').innerHTML = marked.parse(md);
-        </script>
+        <div id="content" class="source">\(escapedMd)</div>
         </body>
         </html>
         """

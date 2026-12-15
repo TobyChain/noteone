@@ -241,6 +241,28 @@ struct NoteListView: View {
 struct NoteRowView: View {
     let note: Note
 
+    var query = ""
+
+    /// Emphasize a literal match without introducing a new highlight color.
+    private func highlighted(_ text: String) -> Text {
+        guard !query.isEmpty else { return Text(text) }
+        var value = AttributedString(text)
+        if let range = value.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+            value[range].underlineStyle = .single
+        }
+        return Text(value)
+    }
+
+    private var timestamp: String {
+        let date = note.createdAt
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        if calendar.isDate(date, equalTo: .now, toGranularity: .year) {
+            return date.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
+        }
+        return date.formatted(date: .numeric, time: .omitted)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -249,7 +271,7 @@ struct NoteRowView: View {
                     .foregroundStyle(Color.inkTertiary)
                     .frame(width: 16)
 
-                Text(note.title ?? L("无标题", "Untitled"))
+                highlighted(note.title ?? L("无标题", "Untitled"))
                     .font(.headline)
                     .foregroundStyle(Color.ink)
                     .lineLimit(1)
@@ -264,24 +286,26 @@ struct NoteRowView: View {
                         .font(.caption)
                         .foregroundStyle(Color.danger)
                 }
+                Spacer(minLength: 2)
+                Text(timestamp)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color.inkTertiary)
+                    .fixedSize()
+                    .help(note.createdAt.formatted())
             }
-            Text(note.aiSummary ?? String(note.content.prefix(100)))
+            highlighted(note.aiSummary ?? String(note.content.prefix(100)))
                 .font(.caption)
                 .foregroundStyle(Color.inkSecondary)
                 .lineLimit(2)
                 .padding(.leading, 22)
-            HStack(spacing: DG.sp4) {
-                if let tags = note.tags {
+            if let tags = note.tags, !tags.isEmpty {
+                HStack(spacing: DG.sp4) {
                     ForEach(tags.prefix(3), id: \.tagId) { tag in
                         TagPill(text: "#\(tag.name)", color: TagDimension.color(fromDimension: tag.dimension))
                     }
                 }
-                Spacer()
-                Text(note.createdAt, style: .date)
-                    .font(.caption2)
-                    .foregroundStyle(Color.inkTertiary)
+                .padding(.leading, 22)
             }
-            .padding(.leading, 22)
         }
         .padding(.vertical, 4)
         // Long-press to drag the note out as plain text — lets users re-use captured

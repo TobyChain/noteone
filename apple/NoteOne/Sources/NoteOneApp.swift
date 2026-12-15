@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 @main
 struct NoteOneApp: App {
@@ -174,7 +175,7 @@ struct NoteOneApp: App {
                 ServerLauncher.shared.terminate()
             }
         }
-        .defaultSize(width: 900, height: 600)
+        .defaultSize(MainWindowSize.preferred(on: NSScreen.main))
         .commands {
             CommandGroup(replacing: .textFormatting) {}
             CommandGroup(after: .newItem) {

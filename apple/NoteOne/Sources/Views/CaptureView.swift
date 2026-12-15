@@ -11,6 +11,8 @@ struct CaptureView: View {
     @State private var content = ""
     @State private var sourceUrl = ""
     @State private var imageData: Data?
+    @State private var previewImage: NSImage?
+    @State private var hasAppliedInitialPayload = false
     @State private var isSaving = false
     @State private var showSuccess = false
     @State private var showEmptyHint = false
@@ -32,18 +34,10 @@ struct CaptureView: View {
     var allowsClipboardFallback = true
     var onDismiss: (() -> Void)?
 
-    private var isURLContent: Bool {
-        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://")
-    }
-
-    private var canSave: Bool {
-        !isSaving
-    }
-
     var body: some View {
         ZStack {
             contentView
+                .disabled(isSaving || showSuccess)
                 .background(
                     RoundedRectangle(cornerRadius: 12)
                         .fill(Color(nsColor: .windowBackgroundColor))
@@ -64,8 +58,8 @@ struct CaptureView: View {
         VStack(spacing: 0) {
             header
 
-            if let data = imageData {
-                imagePreview(data)
+            if let previewImage {
+                imagePreview(previewImage)
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
             }
@@ -73,18 +67,6 @@ struct CaptureView: View {
             textEditorArea
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-
-            if isURLContent && !isSaving {
-                HStack(spacing: 4) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text(L("正在抓取...", "Fetching..."))
-                        .font(.caption)
-                        .foregroundStyle(Color.inkTertiary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-            }
 
             if showEmptyHint {
                 HStack(spacing: 4) {
@@ -142,15 +124,6 @@ struct CaptureView: View {
                 .padding(.top, 4)
             }
 
-            if queuedForSync {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Color.accent)
-                    Text(L("网络暂不可用，已加入离线队列，联网后自动同步", "Offline: queued for sync when the network returns"))
-                        .font(.caption).foregroundStyle(Color.inkSecondary)
-                }
-                .padding(.horizontal, 16).padding(.top, 4)
-            }
-
             sourceUrlField
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -163,9 +136,12 @@ struct CaptureView: View {
         .onDrop(of: [.image, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
-        .onAppear { handleInitialPayload() }
+        .onAppear {
+            handleInitialPayload()
+            requestEditorFocus()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .captureEditorFocusRequested)) { _ in
-            editorIsFocused = true
+            requestEditorFocus()
         }
     }
 
@@ -254,26 +230,33 @@ struct CaptureView: View {
     // MARK: - Bottom bar
 
     private var bottomBar: some View {
-        HStack {
+        HStack(spacing: 10) {
             Button(L("取消", "Cancel")) { onDismiss?() }
                 .keyboardShortcut(.escape)
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.inkSecondary)
 
-            Spacer()
+            Spacer(minLength: 8)
+
+            Text(L("⌘↩ 保存", "⌘↩ Save"))
+                .font(.caption)
+                .foregroundStyle(Color.inkTertiary)
 
             Button(action: save) {
                 if isSaving {
-                    ProgressView().controlSize(.small)
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(L("保存中", "Saving"))
+                    }
                 } else {
                     Label(L("保存", "Save"), systemImage: "square.and.arrow.down")
                         .font(.subheadline.bold())
                 }
             }
-            .keyboardShortcut(.return)
-            .disabled(!canSave)
+            .keyboardShortcut(.return, modifiers: .command)
             .buttonStyle(.borderedProminent)
             .controlSize(.regular)
+            .help(L("使用 Command 加回车保存", "Press Command-Return to save"))
         }
     }
 
@@ -281,10 +264,11 @@ struct CaptureView: View {
 
     private var successOverlay: some View {
         VStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: queuedForSync ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill")
                 .font(.system(size: 48))
-                .foregroundStyle(Color.success)
-            Text(L("已保存到往事", "Saved to OldEcho"))
+                .foregroundStyle(queuedForSync ? Color.accent : Color.success)
+            Text(queuedForSync ? L("已保存到本机，等待同步", "Saved locally, pending sync")
+                               : L("已保存到往事", "Saved to OldEcho"))
                 .font(.headline)
                 .foregroundStyle(Color.ink)
         }
@@ -297,32 +281,31 @@ struct CaptureView: View {
 
     // MARK: - Image preview
 
-    @ViewBuilder
-    private func imagePreview(_ data: Data) -> some View {
-        Group {
-            if let img = NSImage(data: data) {
-                Image(nsImage: img).resizable().scaledToFit()
+    private func imagePreview(_ image: NSImage) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+            .frame(maxHeight: 140)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    setImageData(nil)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.white, .black.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+                .padding(6)
             }
-        }
-        .frame(maxHeight: 140)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(alignment: .topTrailing) {
-            Button {
-                imageData = nil
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.white, .black.opacity(0.5))
-            }
-            .buttonStyle(.plain)
-            .padding(6)
-        }
     }
 
     // MARK: - Actions
 
     private func handleInitialPayload() {
+        guard !hasAppliedInitialPayload else { return }
+        hasAppliedInitialPayload = true
         captureNotice = initialNotice
-        if let data = initialImageData { imageData = data }
+        if let data = initialImageData { setImageData(data) }
         if let text = initialContent, !text.isEmpty {
             content = text
         } else if imageData == nil && allowsClipboardFallback {
@@ -332,7 +315,18 @@ struct CaptureView: View {
         if let title = initialSourceTitle, !title.isEmpty, !content.isEmpty {
             content = "[\(title)]\n\n\(content)"
         }
-        if allowsClipboardFallback { editorIsFocused = true }
+    }
+
+    private func requestEditorFocus() {
+        DispatchQueue.main.async {
+            guard !isSaving, !showSuccess else { return }
+            editorIsFocused = true
+        }
+    }
+
+    private func setImageData(_ data: Data?) {
+        imageData = data
+        previewImage = data.flatMap { NSImage(data: $0) }
     }
 
     private func pasteFromClipboard() {
@@ -342,9 +336,9 @@ struct CaptureView: View {
         }
         if imageData == nil {
             if let png = pb.data(forType: .png) {
-                imageData = png
+                setImageData(png)
             } else if let tiff = pb.data(forType: .tiff), let png = NSImage(data: tiff)?.pngData() {
-                imageData = png
+                setImageData(png)
             }
         }
     }
@@ -353,7 +347,7 @@ struct CaptureView: View {
         for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                 guard let data else { return }
-                Task { @MainActor in self.imageData = data }
+                Task { @MainActor in self.setImageData(data) }
             }
             return true
         }
@@ -442,11 +436,11 @@ struct CaptureView: View {
             }
             await MainActor.run {
                 isSaving = false
-                if captureError == nil && !queuedForSync || (droppedImage == nil && queuedForSync) {
+                if captureError == nil {
                     withAnimation { showSuccess = true }
                     content = ""
                     sourceUrl = ""
-                    imageData = nil
+                    setImageData(nil)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                         onDismiss?()
                     }

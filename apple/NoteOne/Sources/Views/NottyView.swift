@@ -7,24 +7,29 @@ struct NottyView: View {
     @State private var messages: [ChatMessage] = []
     @State private var input = ""
     @State private var isLoading = false
-    @State private var isReady = false
+    @FocusState private var inputFocused: Bool
+    @State private var historyLoading = false
+    @State private var historyError: String?
+    @State private var chatError: String?
     @State private var sessionId: String?
     @State private var sessions: [ChatSession] = []
     @State private var showSessionList = false
+    @State private var isInitializing = false
+    @State private var conversationToken = UUID()
+    @State private var panelToken = UUID()
     @State private var supplement: NewLoreSupplementProgress?
     @State private var supplementTimer: Timer?
-    @State private var studyReportNotified = false
+    @State private var studyConversation: UUID?
     @State private var supplementDoneFlash = false
     @State private var llmConfigured: Bool? = nil
     @State private var showLLMNotConfiguredAlert = false
     @State private var liveActivities: [ToolActivity] = []
     var onClose: (() -> Void)? = nil
 
-    private let promptSuggestions: [String] = [
-        L("帮我补充今日新知", "Help me supplement today's NewLore"),
-        L("每天 8 点自动补充新知", "Auto-supplement NewLore every day at 8 AM"),
-        L("搜索本地文件里的 TODO", "Search for TODOs in local files"),
-        L("列出桌面上的文件", "List files on the Desktop"),
+    private let promptSuggestions = [
+        L("整理我最近的笔记", "Organize my recent notes"),
+        L("帮我补充今日新知", "Update today’s report"),
+        L("看看有哪些定时任务", "List my scheduled tasks")
     ]
 
     var body: some View {
@@ -44,20 +49,27 @@ struct NottyView: View {
                         .foregroundStyle(Color.inkSecondary)
                 }
                 .buttonStyle(.plain)
+                .help(L("新建对话", "New chat"))
+                .accessibilityLabel(L("新建对话", "New chat"))
 
-                Button { showSessionList.toggle() } label: {
+                Button { showSessionList = true } label: {
                     Image(systemName: "clock.arrow.circlepath")
                         .foregroundStyle(Color.inkSecondary)
                 }
                 .buttonStyle(.plain)
+                .help(L("历史对话", "Chat history"))
+                .accessibilityLabel(L("历史对话", "Chat history"))
                 .popover(isPresented: $showSessionList) {
                     SessionListPopover(
                         sessions: sessions,
+                        loading: historyLoading,
+                        error: historyError,
                         currentSessionId: sessionId,
                         onSelect: { loadSession($0) },
                         onNew: { startNewSession() },
                         onDelete: { deleteSession($0) }
                     )
+                    .task { await loadHistory() }
                 }
 
                 #if os(macOS)
@@ -66,6 +78,7 @@ struct NottyView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L("关闭闹闹", "Close chat"))
                 #endif
             }
             .padding()
@@ -75,21 +88,18 @@ struct NottyView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if sessions.isEmpty && sessionId == nil && !isLoading {
-                            VStack(spacing: DG.sp8) {
-                                Image(systemName: "bubble.left.and.bubble.right")
-                                    .font(.system(size: DG.iconEmpty))
+                        if isInitializing {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(L("正在打开对话...", "Opening chat..."))
+                                    .font(.caption)
                                     .foregroundStyle(Color.inkTertiary)
-                                Text(L("还没有对话", "No Conversations Yet"))
-                                    .font(.headline)
-                                    .foregroundStyle(Color.inkSecondary)
-                                Text(L("输入消息开始与闹闹交流。", "Type a message to start chatting with Notty."))
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.inkTertiary)
-                                    .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
+                        } else if messages.isEmpty && sessionId == nil && !isLoading {
+                            welcome
                         }
                         ForEach(messages) { msg in
                             ChatBubble(message: msg) { url in
@@ -141,57 +151,42 @@ struct NottyView: View {
                 supplementBanner(supp)
             }
 
-            if messages.count <= 1 && supplement == nil {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DG.sp8) {
-                        ForEach(promptSuggestions, id: \.self) { suggestion in
-                            Button {
-                                send(suggestion)
-                            } label: {
-                                Text(suggestion)
-                                    .font(.caption)
-                                    .foregroundStyle(Color.inkSecondary)
-                                    .padding(.horizontal, DG.sp12)
-                                    .padding(.vertical, DG.sp4)
-                                    .background(Color.canvasSecondary)
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(Color.hairline, lineWidth: 0.5))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
+            if let chatError {
+                InlineErrorBanner(message: chatError, retryTitle: L("关闭", "Dismiss")) {
+                    self.chatError = nil
                 }
             }
 
             HStack(spacing: 8) {
-                TextField(L("问 Notty 关于你的笔记...", "Ask Notty about your notes..."), text: $input)
+                TextField(L("问闹闹关于你的笔记…", "Ask about your notes…"), text: $input)
+                    .focused($inputFocused)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { send() }
-                    .disabled(isLoading)
+                    .disabled(isLoading || isInitializing)
 
                 Button { send() } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
                 }
-                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+                .accessibilityLabel(L("发送消息", "Send message"))
+                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || isLoading || isInitializing)
                 .buttonStyle(.plain)
                 .foregroundStyle(input.trimmingCharacters(in: .whitespaces).isEmpty ? Color.inkTertiary : Color.accent)
             }
             .padding()
         }
-        .opacity(isReady ? 1 : 0)
-        .offset(y: isReady ? 0 : 8)
-        .animation(.easeOut(duration: 0.25), value: isReady)
         .onAppear {
-            Task { await initSession() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                isReady = true
-            }
-            startSupplementPolling()
+            panelToken = UUID()
+            beginNewConversation()
+            startSupplementPolling(token: panelToken)
         }
+        .task { llmConfigured = try? await APIClient.shared.getSettings().llm.hasApiKey }
         .onDisappear {
-            isReady = false
+            conversationToken = UUID()
+            panelToken = UUID()
+            isInitializing = false
+            isLoading = false
+            liveActivities = []
             stopSupplementPolling()
         }
         .alert(L("AI 模型未配置", "AI Model Not Configured"), isPresented: $showLLMNotConfiguredAlert) {
@@ -206,59 +201,92 @@ struct NottyView: View {
         }
     }
 
-    private func initSession() async {
-        do {
-            sessions = try await APIClient.shared.listChatSessions()
-            if let latest = sessions.first {
-                sessionId = latest.id
-                let detail = try await APIClient.shared.getChatSession(id: latest.id)
-                messages = Self.mapHistory(detail.messages)
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("新对话", "New chat")).font(.title2.bold())
+            Text(L("从笔记或今天的新知开始。", "Start with your notes or today’s report."))
+                .foregroundStyle(Color.inkSecondary)
+            ForEach(promptSuggestions, id: \.self) { suggestion in
+                Button {
+                    input = suggestion
+                    inputFocused = true
+                } label: {
+                    HStack {
+                        Text(suggestion).multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "arrow.up.left").foregroundStyle(Color.inkSecondary)
+                    }
+                    .padding(10)
+                    .background(Color.canvasSecondary, in: RoundedRectangle(cornerRadius: DG.r8))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!input.isEmpty && !promptSuggestions.contains(input))
             }
-        } catch {
-            // No sessions yet or network issue — just start fresh
+            Button { showSessionList = true } label: {
+                Label(L("查看历史对话", "View chat history"), systemImage: "clock.arrow.circlepath")
+            }
+            .buttonStyle(.link)
+            .padding(.top, 4)
         }
-
-        do {
-            let settings = try await APIClient.shared.getSettings()
-            await MainActor.run { llmConfigured = settings.llm.hasApiKey }
-        } catch {
-            // If we can't check, allow sending and let the server return the error
-        }
-
-        if messages.isEmpty {
-            messages.append(ChatMessage(
-                role: "assistant",
-                content: L("你好！我是 Notty，你的笔记助手\n\n我可以帮你检索、总结和分析你的所有笔记。试试问我：\"最近有哪些关于 AI 的笔记？\"", "Hi! I'm Notty, your note assistant.\n\nI can help you search, summarize, and analyze all your notes. Try asking: \"What recent notes do I have about AI?\"")
-            ))
-        }
+        .padding(.top, 16)
     }
 
+    /// Fetch titles only while the history popover is open.
+    private func loadHistory() async {
+        historyError = nil
+        historyLoading = true
+        do {
+            let history = try await APIClient.shared.listChatSessions()
+            guard !Task.isCancelled else { return }
+            sessions = history
+        } catch {
+            guard !Task.isCancelled else { return }
+            historyError = error.localizedDescription
+        }
+        historyLoading = false
+    }
+
+    /// Only an explicit selection should restore messages from disk.
     private func loadSession(_ session: ChatSession) {
         showSessionList = false
-        sessionId = session.id
-        messages = []
+        let token = beginNewConversation()
+        isInitializing = true
         Task {
             do {
                 let detail = try await APIClient.shared.getChatSession(id: session.id)
                 await MainActor.run {
+                    guard token == conversationToken else { return }
+                    sessionId = session.id
                     messages = Self.mapHistory(detail.messages)
-                    if messages.isEmpty {
-                        messages.append(ChatMessage(role: "assistant", content: L("你好！我是 Notty，你的笔记助手", "Hi! I'm Notty, your note assistant.")))
-                    }
+                    isInitializing = false
+                    inputFocused = true
                 }
             } catch {
-                print("Load session failed: \(error)")
+                guard token == conversationToken else { return }
+                isInitializing = false
+                chatError = error.localizedDescription
             }
         }
     }
 
     private func startNewSession() {
         showSessionList = false
+        _ = beginNewConversation()
+    }
+
+    @discardableResult
+    private func beginNewConversation() -> UUID {
+        conversationToken = UUID()
+        chatError = nil
+        inputFocused = true
         sessionId = nil
-        messages = [ChatMessage(
-            role: "assistant",
-            content: L("你好！我是 Notty，你的笔记助手\n\n我可以帮你检索、总结和分析你的所有笔记。试试问我：\"最近有哪些关于 AI 的笔记？\"", "Hi! I'm Notty, your note assistant.\n\nI can help you search, summarize, and analyze all your notes. Try asking: \"What recent notes do I have about AI?\"")
-        )]
+        messages = []
+        input = ""
+        isInitializing = false
+        isLoading = false
+        liveActivities = []
+        return conversationToken
     }
 
     /// Rebuilds the chat flow from persisted messages: intermediate assistant tool_calls and
@@ -314,19 +342,17 @@ struct NottyView: View {
                 try await APIClient.shared.deleteChatSession(id: session.id)
                 await MainActor.run {
                     sessions.removeAll { $0.id == session.id }
-                    if sessionId == session.id {
-                        startNewSession()
-                    }
+                    if session.id == sessionId { beginNewConversation() }
                 }
             } catch {
-                print("Delete session failed: \(error)")
+                historyError = error.localizedDescription
             }
         }
     }
 
     private func send(_ preset: String? = nil) {
         let text = (preset ?? input).trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, !isInitializing, !isLoading else { return }
 
         if let configured = llmConfigured, !configured {
             showLLMNotConfiguredAlert = true
@@ -338,17 +364,20 @@ struct NottyView: View {
         input = ""
         isLoading = true
         liveActivities = []
+        let requestToken = conversationToken
 
         Task {
             do {
                 if sessionId == nil {
                     let session = try await APIClient.shared.createChatSession()
+                    guard requestToken == conversationToken else { return }
                     sessionId = session.id
                 }
-                guard let sid = sessionId else { return }
+                guard requestToken == conversationToken, let sid = sessionId else { return }
                 let stream = await APIClient.shared.streamSessionMessage(sessionId: sid, message: text)
                 var gotFinalMessage = false
                 for try await event in stream {
+                    guard requestToken == conversationToken else { return }
                     switch event {
                     case .toolStart(let name, let argsSummary):
                         liveActivities.append(ToolActivity(name: name, argsSummary: argsSummary))
@@ -374,12 +403,14 @@ struct NottyView: View {
                         throw APIError.serverMessage(statusCode: 500, message: message)
                     }
                 }
+                guard requestToken == conversationToken else { return }
                 if !gotFinalMessage && isLoading {
                     isLoading = false
                     liveActivities = []
                     messages.append(ChatMessage(role: "assistant", content: L("连接中断，未收到完整回复", "Connection lost before the reply completed")))
                 }
             } catch {
+                guard requestToken == conversationToken else { return }
                 messages.append(ChatMessage(role: "assistant", content: L("抱歉，出了点问题：", "Sorry, something went wrong: ") + error.localizedDescription))
                 liveActivities = []
                 isLoading = false
@@ -466,12 +497,14 @@ struct NottyView: View {
         .background(supp.phase == "failed" ? Color.danger.opacity(0.05) : Color.canvasSecondary)
     }
 
-    private func startSupplementPolling() {
+    private func startSupplementPolling(token: UUID) {
         stopSupplementPolling()
         supplementTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { _ in
             Task { @MainActor in
+                guard token == panelToken else { return }
                 do {
                     let status = try await APIClient.shared.getNewLoreStatus()
+                    guard token == panelToken else { return }
                     if let supp = status.supplement {
                         if supp.isRunning && supplement == nil {
                             supplement = supp
@@ -486,22 +519,22 @@ struct NottyView: View {
                             }
                         }
                     }
-                    if let sr = status.studyReport {
-                        if sr.isRunning {
-                            studyReportNotified = false
-                        } else if sr.phase == "done", sr.noteId != nil, !studyReportNotified {
-                            studyReportNotified = true
-                            messages.append(ChatMessage(
-                                role: "assistant",
-                                content: L("学习报告已生成并保存到往事：", "Study report generated and saved to OldEcho: ") + (sr.title ?? "")
-                            ))
-                            NotificationCenter.default.post(name: .noteCreated, object: nil)
-                        } else if sr.phase == "failed", !studyReportNotified {
-                            studyReportNotified = true
-                            messages.append(ChatMessage(
-                                role: "assistant",
-                                content: L("学习报告生成失败：", "Study report generation failed: ") + (sr.error ?? "")
-                            ))
+                    // An idle server keeps the last report. Never replay it into a new chat.
+                    if let report = status.studyReport {
+                        if report.isRunning {
+                            if studyConversation == nil { studyConversation = conversationToken }
+                        } else if let owner = studyConversation {
+                            studyConversation = nil
+                            if report.phase == "done", report.noteId != nil {
+                                NotificationCenter.default.post(name: .noteCreated, object: nil)
+                                if owner == conversationToken {
+                                    messages.append(ChatMessage(role: "assistant", content:
+                                        L("学习报告已生成并保存到往事：", "Study report saved: ") + (report.title ?? "")))
+                                }
+                            } else if report.phase == "failed", owner == conversationToken {
+                                messages.append(ChatMessage(role: "assistant", content:
+                                    L("学习报告生成失败：", "Study report failed: ") + (report.error ?? "")))
+                            }
                         }
                     }
                 } catch {}
@@ -517,6 +550,8 @@ struct NottyView: View {
 
 private struct SessionListPopover: View {
     let sessions: [ChatSession]
+    let loading: Bool
+    let error: String?
     let currentSessionId: String?
     let onSelect: (ChatSession) -> Void
     let onNew: () -> Void
@@ -532,7 +567,11 @@ private struct SessionListPopover: View {
 
             Divider()
 
-            if sessions.isEmpty {
+            if loading {
+                ProgressView().controlSize(.small).padding()
+            } else if let error {
+                Text(error).font(.caption).foregroundStyle(Color.inkSecondary).padding()
+            } else if sessions.isEmpty {
                 Text(L("暂无历史对话", "No chat history"))
                     .font(.caption)
                     .foregroundStyle(Color.inkTertiary)
@@ -541,23 +580,29 @@ private struct SessionListPopover: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(sessions) { session in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(session.title ?? L("未命名对话", "Untitled Chat"))
-                                        .font(.subheadline)
-                                        .lineLimit(1)
-                                    Text(session.updatedAt, style: .relative)
-                                        .font(.caption2)
-                                        .foregroundStyle(Color.inkTertiary)
-                                }
+                            HStack(spacing: 8) {
+                                Button { onSelect(session) } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(session.title ?? L("未命名对话", "Untitled Chat"))
+                                                .font(.subheadline)
+                                                .lineLimit(1)
+                                            Text(session.updatedAt, style: .relative)
+                                                .font(.caption2)
+                                                .foregroundStyle(Color.inkTertiary)
+                                        }
 
-                                Spacer()
+                                        Spacer()
 
-                                if session.id == currentSessionId {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption)
-                                        .foregroundStyle(Color.accent)
+                                        if session.id == currentSessionId {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption)
+                                                .foregroundStyle(Color.accent)
+                                        }
+                                    }
                                 }
+                                .buttonStyle(.plain)
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
                                 Button { onDelete(session) } label: {
                                     Image(systemName: "trash")
@@ -565,11 +610,11 @@ private struct SessionListPopover: View {
                                         .foregroundStyle(.red.opacity(0.7))
                                 }
                                 .buttonStyle(.plain)
+                                .help(L("删除历史对话", "Delete chat history"))
+                                .accessibilityLabel(L("删除历史对话", "Delete chat history"))
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                            .onTapGesture { onSelect(session) }
                             .background(session.id == currentSessionId ? Color.canvasSecondary : .clear)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                         }

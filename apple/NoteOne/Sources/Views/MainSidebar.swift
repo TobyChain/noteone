@@ -21,10 +21,13 @@ struct MainSidebar: View {
     var onCreateNote: () -> Void
     var onRefresh: () async -> Void
     var onDeleteNote: (Note) -> Void
-    var onSearch: (String) async -> Void
+    var onSearch: (String, ContentType?) async -> Void
     var onLoadMore: () async -> Void
     var hasMoreNotes: Bool
     var isLoadingMore: Bool
+    var isLoadingNotes: Bool
+    var notesError: String?
+    var onRetrySearch: () async -> Void
     var onShowTrash: () -> Void
     var onShowConfig: () -> Void
     var onDeleteNewLoreReport: (String) -> Void
@@ -33,25 +36,22 @@ struct MainSidebar: View {
     @State private var filterType: ContentType?
     @State private var isNotesExpanded = true
     @State private var isNewLoreExpanded = true
+    @State private var reportListHeight: CGFloat = 300
     @State private var collapsedDateGroups: Set<String> = ["本月", "更早"]
+    @State private var collapsedSearchGroups: Set<String> = []
     @State private var collapsedNewLoreGroups: Set<String> = ["更早"]
+    @State private var groupedNotes: [(String, [Note])] = []
+    @State private var groupedNewLoreReports: [(String, [NewLoreReportMeta])] = []
     @State private var isNewLoreRunning = false
     @State private var newloreRunningStatus: String?
     @State private var newloreTimer: Timer?
 
-    private var filteredNotes: [Note] {
-        guard let filter = filterType else { return notes }
-        return notes.filter { $0.contentType == filter }
+    private var normalizedSearchText: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var todayString: String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyyMMdd"
-        f.timeZone = .current
-        return f.string(from: Date())
-    }
-
-    private var groupedNewLoreReports: [(String, [NewLoreReportMeta])] {
+    /// Group on data changes, independently of edits to the search field.
+    private func rebuildNewLoreGroups() {
         let cal = Calendar.current
         let now = Date()
         let f = DateFormatter()
@@ -69,36 +69,38 @@ struct MainSidebar: View {
             else { key = "更早" }
             groups[key, default: []].append(r)
         }
-        return order.compactMap { key in
+        groupedNewLoreReports = order.compactMap { key in
             guard let rs = groups[key], !rs.isEmpty else { return nil }
             return (key, rs)
         }
     }
 
-    private var groupedNotes: [(String, [Note])] {
+    /// Recompute groups when content, filter or calendar day changes.
+    private func rebuildNoteGroups() {
         let calendar = Calendar.current
         let now = Date()
+        let weekAgo = calendar.date(byAdding: .day, value: -7, to: now)
+        let monthAgo = calendar.date(byAdding: .month, value: -1, to: now)
+        let visibleNotes = filterType.map { type in notes.filter { $0.contentType == type } } ?? notes
         var groups: [String: [Note]] = [:]
         let order = ["今日", "昨日", "本周", "本月", "更早"]
 
-        for note in filteredNotes {
+        for note in visibleNotes {
             let key: String
             if calendar.isDateInToday(note.createdAt) {
                 key = "今日"
             } else if calendar.isDateInYesterday(note.createdAt) {
                 key = "昨日"
-            } else if let weekAgo = calendar.date(byAdding: .day, value: -7, to: now),
-                      note.createdAt >= weekAgo {
+            } else if let weekAgo, note.createdAt >= weekAgo {
                 key = "本周"
-            } else if let monthAgo = calendar.date(byAdding: .month, value: -1, to: now),
-                      note.createdAt >= monthAgo {
+            } else if let monthAgo, note.createdAt >= monthAgo {
                 key = "本月"
             } else {
                 key = "更早"
             }
             groups[key, default: []].append(note)
         }
-        return order.compactMap { key in
+        groupedNotes = order.compactMap { key in
             guard let notes = groups[key], !notes.isEmpty else { return nil }
             return (key, notes)
         }
@@ -138,37 +140,77 @@ struct MainSidebar: View {
                 .help(L("刷新笔记列表", "Refresh Notes"))
         }
 
-        if isNotesExpanded && !groupedNotes.isEmpty {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(groupedNotes, id: \.0) { title, sectionNotes in
-                        dateGroupHeader(title, count: sectionNotes.count)
-                        if !collapsedDateGroups.contains(title) {
-                            ForEach(sectionNotes) { note in
-                                NoteRowView(note: note)
-                                    .padding(.horizontal, DG.sp8)
-                                    .padding(.vertical, 2)
-                                    .background(selection == .note(note.id) ? Color.accent.opacity(0.1) : Color.clear)
-                                    .cornerRadius(DG.r6)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { selection = .note(note.id) }
+        if isNotesExpanded {
+            if let notesError {
+                ErrorStateView(
+                    message: notesError,
+                    retryTitle: normalizedSearchText.isEmpty
+                        ? L("重试", "Retry")
+                        : L("重试搜索", "Retry Search"),
+                    retry: { Task { await onRetrySearch() } }
+                )
+            } else if isLoadingNotes && (notes.isEmpty || !normalizedSearchText.isEmpty) {
+                VStack(spacing: DG.sp8) {
+                    ProgressView().controlSize(.small)
+                    Text(normalizedSearchText.isEmpty
+                         ? L("正在加载笔记…", "Loading notes…")
+                         : L("正在搜索…", "Searching…"))
+                        .font(.caption)
+                        .foregroundStyle(Color.inkSecondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 100)
+            } else if !normalizedSearchText.isEmpty && groupedNotes.isEmpty {
+                EmptyStateView(
+                    icon: "magnifyingglass",
+                    title: L("没有找到笔记", "No Notes Found"),
+                    subtitle: L("尝试修改搜索词或筛选条件。", "Try another search or filter."),
+                    actionTitle: L("清空搜索", "Clear Search"),
+                    action: { searchText = "" }
+                )
+            } else if groupedNotes.isEmpty {
+                EmptyStateView(
+                    icon: filterType == nil ? "note.text" : "line.3.horizontal.decrease.circle",
+                    title: filterType == nil ? L("还没有笔记", "No Notes Yet") : L("没有匹配的笔记", "No Matching Notes"),
+                    subtitle: filterType == nil
+                        ? L("使用全局快捷键或拖拽内容到窗口来捕获第一条笔记。", "Use the global hotkey or drag content to your first note.")
+                        : L("尝试切换类型筛选。", "Try another type filter."),
+                    actionTitle: filterType == nil ? L("记一条", "Capture") : L("清除筛选", "Clear Filter"),
+                    action: filterType == nil ? onCreateNote : { filterType = nil }
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(groupedNotes, id: \.0) { title, sectionNotes in
+                            dateGroupHeader(title, count: sectionNotes.count)
+                            if !activeCollapsedGroups.wrappedValue.contains(title) {
+                                ForEach(sectionNotes) { note in
+                                    Button { selection = .note(note.id) } label: {
+                                        NoteRowView(note: note, query: normalizedSearchText)
+                                            .padding(.horizontal, DG.sp8)
+                                            .padding(.vertical, 2)
+                                            .background(selection == .note(note.id) ? Color.accent.opacity(0.1) : Color.clear)
+                                            .cornerRadius(DG.r6)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                     .contextMenu {
                                         Button(role: .destructive) { onDeleteNote(note) } label: {
                                             Label(L("移到垃圾箱", "Move to Trash"), systemImage: "trash")
                                         }
                                     }
+                                }
                             }
                         }
-                    }
-                    if hasMoreNotes && searchText.isEmpty {
-                        HStack {
-                            Spacer()
-                            if isLoadingMore { ProgressView().controlSize(.small) }
-                            else { Text(L("加载更多", "Load More")).font(.caption2).foregroundStyle(.secondary) }
-                            Spacer()
+                        if hasMoreNotes && normalizedSearchText.isEmpty {
+                            HStack {
+                                Spacer()
+                                if isLoadingMore { ProgressView().controlSize(.small) }
+                                else { Text(L("加载更多", "Load More")).font(.caption2).foregroundStyle(.secondary) }
+                                Spacer()
+                            }
+                            .padding(.vertical, DG.sp8)
+                            .onAppear { Task { await onLoadMore() } }
                         }
-                        .padding(.vertical, DG.sp8)
-                        .onAppear { Task { await onLoadMore() } }
                     }
                 }
             }
@@ -276,7 +318,11 @@ struct MainSidebar: View {
                             }
                         }
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        reportListHeight = height
+                    }
                 }
+                .frame(maxHeight: isNotesExpanded ? min(300, reportListHeight) : .infinity)
             }
 
             Divider()
@@ -284,10 +330,26 @@ struct MainSidebar: View {
             oldEchoSection
         }
         .background(Color.canvas)
-        .onAppear { startNewLorePolling() }
+        .onAppear {
+            rebuildNoteGroups()
+            rebuildNewLoreGroups()
+            startNewLorePolling()
+        }
+        .onChange(of: normalizedSearchText) { _, text in
+            collapsedSearchGroups.removeAll()
+            if !text.isEmpty { isNotesExpanded = true }
+        }
+        .onChange(of: notes) { _, _ in rebuildNoteGroups() }
+        .onChange(of: filterType) { _, _ in rebuildNoteGroups() }
+        .onChange(of: newloreReports) { _, _ in rebuildNewLoreGroups() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            rebuildNoteGroups()
+            rebuildNewLoreGroups()
+        }
         .modifier(OldEchoSearchModifier(
             isEnabled: isOldEchoSelection,
             searchText: $searchText,
+            filterType: $filterType,
             onSearch: onSearch
         ))
         .safeAreaInset(edge: .bottom) {
@@ -356,15 +418,19 @@ struct MainSidebar: View {
 
     // MARK: - Date Group Header
 
+    private var activeCollapsedGroups: Binding<Set<String>> {
+        normalizedSearchText.isEmpty ? $collapsedDateGroups : $collapsedSearchGroups
+    }
+
     @ViewBuilder
     private func dateGroupHeader(_ title: String, count: Int) -> some View {
-        let isCollapsed = collapsedDateGroups.contains(title)
+        let isCollapsed = activeCollapsedGroups.wrappedValue.contains(title)
         Button {
             withAnimation {
                 if isCollapsed {
-                    collapsedDateGroups.remove(title)
+                    activeCollapsedGroups.wrappedValue.remove(title)
                 } else {
-                    collapsedDateGroups.insert(title)
+                    activeCollapsedGroups.wrappedValue.insert(title)
                 }
             }
         } label: {
@@ -416,19 +482,51 @@ struct MainSidebar: View {
 private struct OldEchoSearchModifier: ViewModifier {
     let isEnabled: Bool
     @Binding var searchText: String
-    let onSearch: (String) async -> Void
+    @Binding var filterType: ContentType?
+    let onSearch: (String, ContentType?) async -> Void
 
-    @ViewBuilder
+    private struct SearchRequest: Equatable {
+        let query: String
+        let type: ContentType?
+    }
+
+    @State private var searchTask: Task<Void, Never>?
+    @State private var submitted: SearchRequest?
+
+    private var request: SearchRequest {
+        SearchRequest(query: searchText.trimmingCharacters(in: .whitespacesAndNewlines), type: filterType)
+    }
+
     func body(content: Content) -> some View {
-        if isEnabled {
-            content
-                .searchable(text: $searchText, prompt: L("搜索往事...", "Search OldEcho..."))
-                .onSubmit(of: .search) { Task { await onSearch(searchText) } }
-                .onChange(of: searchText) { _, value in
-                    if value.isEmpty { Task { await onSearch("") } }
-                }
-        } else {
-            content
+        Group {
+            if isEnabled {
+                content
+                    .searchable(text: $searchText, prompt: L("搜索往事...", "Search OldEcho..."))
+                    .onSubmit(of: .search) { search(immediate: true) }
+                    .onExitCommand { searchText = "" }
+            } else {
+                content
+            }
+        }
+        .onChange(of: searchText) { _, _ in search(immediate: request.query.isEmpty) }
+        .onChange(of: filterType) { _, _ in
+            if !request.query.isEmpty { search(immediate: true) }
+        }
+        .onDisappear { searchTask?.cancel(); submitted = nil }
+    }
+
+    /// Return skips the delay without duplicating a request already in flight.
+    private func search(immediate: Bool) {
+        let next = request
+        guard submitted != next else { return }
+        searchTask?.cancel()
+        submitted = nil
+        searchTask = Task { @MainActor in
+            if !immediate { try? await Task.sleep(for: .milliseconds(400)) }
+            guard !Task.isCancelled else { return }
+            submitted = next
+            await onSearch(next.query, next.type)
+            if !Task.isCancelled { submitted = nil }
         }
     }
 }
@@ -440,24 +538,26 @@ private struct NewLoreReportRow: View {
     let onDelete: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(report.formattedDate)
-                .font(.subheadline)
-                .foregroundStyle(Color.ink)
-            if !report.summary.isEmpty {
-                Text(report.summary)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.inkTertiary)
-                    .lineLimit(2)
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(report.formattedDate)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.ink)
+                if !report.summary.isEmpty {
+                    Text(report.summary)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.inkTertiary)
+                        .lineLimit(2)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DG.sp8)
+            .padding(.vertical, 3)
+            .background(isSelected ? Color.accent.opacity(0.1) : Color.clear)
+            .cornerRadius(DG.r6)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, DG.sp8)
-        .padding(.vertical, 3)
-        .background(isSelected ? Color.accent.opacity(0.1) : Color.clear)
-        .cornerRadius(DG.r6)
-        .contentShape(Rectangle())
-        .onTapGesture { onTap() }
+        .buttonStyle(.plain)
         .padding(.horizontal, DG.sp4)
         .contextMenu {
             #if os(macOS)

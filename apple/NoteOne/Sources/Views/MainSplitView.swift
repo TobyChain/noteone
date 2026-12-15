@@ -14,10 +14,10 @@ struct MainSplitView: View {
     @State private var selection: SidebarSelection = .farView
     @State private var notes: [Note] = []
     @State private var newloreReports: [NewLoreReportMeta] = []
-    @State private var newloreReportHTML: [String: String] = [:]
+    @State private var reportRevision = 0
 
     // Right drawer
-    @State private var drawerVisible: Bool = true
+    @State private var drawerVisible = false
     @State private var drawerWidth: CGFloat = {
         let stored = UserDefaults.standard.object(forKey: "nottyDrawerWidth") as? CGFloat
         return stored ?? 360
@@ -28,11 +28,15 @@ struct MainSplitView: View {
     private var showsResizeCursor: Bool { isHoveringDivider || isDraggingDrawer }
     @State private var showMCPInstall = false
     @State private var showCreateNote = false
-    @State private var pollTimer: Timer?
+    @State private var searchQuery = ""
+    @State private var searchType: ContentType?
+    @State private var listRevision = 0
     @State private var newloreRunStatus: NewLoreRunStatus?
     @State private var newlorePollTimer: Timer?
     @State private var newloreJustFinished = false
     @State private var mainError: String?
+    @State private var isLoadingNotes = false
+    @State private var notesError: String?
     @State private var hasMoreNotes = true
     @State private var isLoadingMoreNotes = false
     @State private var nextNotesCursor: String?
@@ -45,63 +49,55 @@ struct MainSplitView: View {
                 notes: $notes,
                 newloreReports: $newloreReports,
                 onCreateNote: { showCreateNote = true },
-                onRefresh: { await refreshNotes(); await loadNewLoreReports() },
+                onRefresh: {
+                    reportRevision += 1
+                    await refreshNotes()
+                    await loadNewLoreReports()
+                },
                 onDeleteNote: deleteNote,
-                onSearch: { q in await searchNotes(q) },
+                onSearch: { query, type in
+                    searchQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    searchType = type
+                    await refreshNotes()
+                },
                 onLoadMore: { await loadMoreNotes() },
                 hasMoreNotes: hasMoreNotes,
                 isLoadingMore: isLoadingMoreNotes,
+                isLoadingNotes: isLoadingNotes,
+                notesError: notesError,
+                onRetrySearch: { await refreshNotes() },
                 onShowTrash: { selection = .trash },
                 onShowConfig: { selection = .newloreConfig },
                 onDeleteNewLoreReport: { date in Task { await deleteNewLoreReport(date) } }
             )
             .frame(minWidth: 240)
         } detail: {
-            HStack(spacing: 0) {
+            GeometryReader { area in
+                let compact = area.size.width < 720
+                let maximum = min(640, max(0, area.size.width - (compact ? 6 : 426)))
+                let width = min(max(drawerWidth, 300), maximum)
                 centerPane
-                    .frame(maxWidth: .infinity)
-                if drawerVisible {
-                    Rectangle()
-                        .fill(Color.clear)
-                        .frame(width: 6)
-                        .overlay(Rectangle().fill(Color.hairline).frame(width: 1))
-                        .contentShape(Rectangle())
-                        .onHover { hovering in isHoveringDivider = hovering }
-                        .onChange(of: showsResizeCursor) { _, show in
-                            #if os(macOS)
-                            // set() instead of push/pop: the cursor only changes on a real
-                            // state transition, so it never flickers while the thin divider
-                            // slides under the pointer during an active drag.
-                            if show { NSCursor.resizeLeftRight.set() } else { NSCursor.arrow.set() }
-                            #endif
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.trailing, drawerVisible && !compact ? width + 6 : 0)
+                    .overlay(alignment: .trailing) {
+                        if drawerVisible {
+                            HStack(spacing: 0) {
+                                drawerDivider(width: width, maximum: maximum)
+                                drawer.frame(width: width)
+                            }
+                            .background(Color.canvas)
                         }
-                        .gesture(
-                            DragGesture(minimumDistance: 2)
-                                .onChanged { value in
-                                    if !isDraggingDrawer {
-                                        isDraggingDrawer = true
-                                        dragStartWidth = drawerWidth
-                                    }
-                                    drawerWidth = min(max(dragStartWidth - value.translation.width, 280), 640)
-                                }
-                                .onEnded { _ in
-                                    isDraggingDrawer = false
-                                    UserDefaults.standard.set(drawerWidth, forKey: "nottyDrawerWidth")
-                                }
-                        )
-                    drawer
-                        .frame(width: min(max(drawerWidth, 280), 640))
-                }
+                    }
             }
         }
         .toolbar { toolbarContent }
         .task { await initialLoad() }
+        .task(id: pendingIDs) { await pollPendingNotes() }
         .onChange(of: selection) { _, newSelection in handleSelectionChange(newSelection) }
         .onReceive(NotificationCenter.default.publisher(for: .noteCreated)) { _ in
             Task {
                 try? await Task.sleep(for: .milliseconds(500))
                 await refreshNotes()
-                startPollingIfNeeded()
             }
         }
         .sheet(isPresented: $showMCPInstall) {
@@ -121,10 +117,14 @@ struct MainSplitView: View {
             Button {
                 drawerVisible.toggle()
             } label: {
-                Image(systemName: drawerVisible ? "sidebar.right" : "sidebar.right")
-                    .symbolVariant(drawerVisible ? .fill : .none)
+                HStack(spacing: 5) {
+                    Image(systemName: drawerVisible ? "bubble.left.fill" : "bubble.left")
+                    Text(L("闹闹", "Notty"))
+                }
             }
-            .help(drawerVisible ? L("隐藏 Notty", "Hide Notty") : L("显示 Notty", "Show Notty"))
+            .keyboardShortcut("j", modifiers: [.command, .shift])
+            .accessibilityLabel(drawerVisible ? L("收起闹闹", "Hide Notty") : L("打开闹闹", "Open Notty"))
+            .help(drawerVisible ? L("收起闹闹", "Hide Notty") : L("打开闹闹，开始新对话", "Open Notty in a new chat"))
         }
         ToolbarItem(placement: .primaryAction) {
             Button { showMCPInstall = true } label: {
@@ -280,6 +280,7 @@ struct MainSplitView: View {
         switch selection {
         case .note(let id):
             NoteDetailView(noteId: id, initialNote: notes.first { $0.id == id })
+                .id(id) // Isolate pending saves and transient editor state by note.
         case .trash:
             TrashView()
         case .newloreReports:
@@ -296,15 +297,10 @@ struct MainSplitView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .newloreReport(let date):
-            if let html = newloreReportHTML[date] {
-                NewLoreReportDetailView(htmlContent: html, date: date) {
-                    selection = .newloreReports
-                }
-            } else {
-                ProgressView(L("加载日报…", "Loading report…"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .task { await loadNewLoreReportHTML(date: date) }
+            NewLoreReader(date: date, revision: reportRevision) {
+                selection = .newloreReports
             }
+            .id(date)
         case .newloreConfig:
             UnifiedSettingsView()
         case .farView:
@@ -326,6 +322,36 @@ struct MainSplitView: View {
 
     // MARK: - Right drawer (Notty)
 
+    /// Clamp the visible width without overwriting the preference on narrow screens.
+    private func drawerDivider(width: CGFloat, maximum: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 6)
+            .overlay(Rectangle().fill(Color.hairline).frame(width: 1))
+            .contentShape(Rectangle())
+            .onHover { isHoveringDivider = $0 }
+            .onChange(of: showsResizeCursor) { _, show in
+                (show ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
+            }
+            .onDisappear {
+                if showsResizeCursor { NSCursor.arrow.set() }
+                isHoveringDivider = false
+                isDraggingDrawer = false
+            }
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { value in
+                    if !isDraggingDrawer {
+                        isDraggingDrawer = true
+                        dragStartWidth = width
+                    }
+                    drawerWidth = min(max(dragStartWidth - value.translation.width, 300), maximum)
+                }
+                .onEnded { _ in
+                    isDraggingDrawer = false
+                    if maximum >= 300 { UserDefaults.standard.set(drawerWidth, forKey: "nottyDrawerWidth") }
+                })
+    }
+
     @ViewBuilder
     private var drawer: some View {
         NottyView(onClose: { drawerVisible = false })
@@ -344,7 +370,6 @@ struct MainSplitView: View {
         async let n: () = refreshNotes()
         async let a: () = loadNewLoreReports()
         _ = await (n, a)
-        startPollingIfNeeded()
         do {
             let status = try await APIClient.shared.getNewLoreStatus()
             newloreRunStatus = status
@@ -373,16 +398,6 @@ struct MainSplitView: View {
     private func loadNewLoreReports() async {
         do {
             newloreReports = try await APIClient.shared.listNewLoreReports()
-        } catch {
-            mainError = error.localizedDescription
-        }
-    }
-
-    private func loadNewLoreReportHTML(date: String) async {
-        if newloreReportHTML[date] != nil { return }
-        do {
-            let resp = try await APIClient.shared.getNewLoreReport(date: date)
-            newloreReportHTML[date] = resp.html
         } catch {
             mainError = error.localizedDescription
         }
@@ -434,6 +449,7 @@ struct MainSplitView: View {
                             newloreJustFinished = true
                         }
                         let dateStr = newloreTodayString()
+                        if !hasError, selection == .newloreReport(dateStr) { reportRevision += 1 }
                         _ = try? await APIClient.shared.summarizeNewLore(date: dateStr)
                         await loadNewLoreReports()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
@@ -457,22 +473,32 @@ struct MainSplitView: View {
         newlorePollTimer = nil
     }
 
+    /// Manual and post-save refreshes retain the last submitted search.
     private func refreshNotes() async {
-        do {
-            let page = try await APIClient.shared.listNotesPage(limit: notePageSize)
-            notes = page.notes
-            nextNotesCursor = page.nextCursor
-            hasMoreNotes = page.nextCursor != nil
-        } catch {
-            mainError = error.localizedDescription
+        listRevision += 1
+        let revision = listRevision
+        isLoadingNotes = true
+        isLoadingMoreNotes = false
+        hasMoreNotes = false
+        nextNotesCursor = nil
+        notesError = nil
+        defer {
+            if revision == listRevision {
+                isLoadingNotes = false
+            }
         }
-    }
 
-    private func searchNotes(_ query: String) async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { await refreshNotes(); return }
         do {
-            let results = try await APIClient.shared.searchNotes(query: q)
+            if searchQuery.isEmpty {
+                let page = try await APIClient.shared.listNotesPage(limit: notePageSize)
+                guard revision == listRevision, !Task.isCancelled else { return }
+                notes = page.notes
+                nextNotesCursor = page.nextCursor
+                hasMoreNotes = page.nextCursor != nil
+                return
+            }
+            let results = try await APIClient.shared.searchNotes(query: searchQuery, contentType: searchType?.rawValue)
+            guard revision == listRevision, !Task.isCancelled else { return }
             notes = results.map { r in
                 Note(
                     id: r.id,
@@ -491,46 +517,49 @@ struct MainSplitView: View {
                     updatedAt: r.updatedAt
                 )
             }
-            hasMoreNotes = false
-            nextNotesCursor = nil
         } catch {
-            mainError = error.localizedDescription
+            guard revision == listRevision, !Task.isCancelled else { return }
+            notesError = error.localizedDescription
         }
     }
 
-    private func startPollingIfNeeded() {
-        let hasPending = notes.contains { $0.status == .pendingAi }
-        if hasPending {
-            pollTimer?.invalidate()
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { _ in
-                Task { @MainActor in
-                    do {
-                        let pendingIds = notes.filter { $0.status == .pendingAi }.map(\.id)
-                        let updated = try await APIClient.shared.getNoteStatuses(ids: pendingIds)
-                        for note in updated {
-                            if let index = notes.firstIndex(where: { $0.id == note.id }) { notes[index] = note }
-                        }
-                        let stillPending = updated.contains { $0.status == .pendingAi }
-                        if !stillPending {
-                            pollTimer?.invalidate()
-                            pollTimer = nil
-                        }
-                    } catch {}
-                }
+    private var pendingIDs: [String] {
+        notes.compactMap { $0.status == .pendingAi ? $0.id : nil }
+    }
+
+    /// Wait for each batch to finish before scheduling the next one.
+    private func pollPendingNotes() async {
+        let ids = pendingIDs
+        guard !ids.isEmpty else { return }
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .seconds(3))
+                let revision = listRevision
+                let updated = try await APIClient.shared.getNoteStatuses(ids: ids)
+                guard !Task.isCancelled else { return }
+                guard revision == listRevision else { continue }
+                let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+                notes = notes.map { $0.status == .pendingAi ? (byID[$0.id] ?? $0) : $0 }
+            } catch {
+                if Task.isCancelled { return }
             }
         }
     }
 
+    /// Discard pages belonging to an earlier search or refresh.
     private func loadMoreNotes() async {
-        guard hasMoreNotes, !isLoadingMoreNotes else { return }
+        guard searchQuery.isEmpty, hasMoreNotes, !isLoadingMoreNotes, let cursor = nextNotesCursor else { return }
+        let revision = listRevision
         isLoadingMoreNotes = true
-        defer { isLoadingMoreNotes = false }
+        defer { if revision == listRevision { isLoadingMoreNotes = false } }
         do {
-            let page = try await APIClient.shared.listNotesPage(limit: notePageSize, cursor: nextNotesCursor)
+            let page = try await APIClient.shared.listNotesPage(limit: notePageSize, cursor: cursor)
+            guard revision == listRevision, !Task.isCancelled else { return }
             notes = NotePagination.appending(page.notes, to: notes)
             nextNotesCursor = page.nextCursor
             hasMoreNotes = page.nextCursor != nil
         } catch {
+            guard revision == listRevision, !Task.isCancelled else { return }
             mainError = error.localizedDescription
         }
     }

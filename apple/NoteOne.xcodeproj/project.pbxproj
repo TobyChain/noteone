@@ -24,15 +24,19 @@
 		4459BFB7C1293B7493ACD5AD /* MainSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E875B6C24D11D9C0898293C /* MainSplitView.swift */; };
 		44C8046955AC4D6D3DE2DD6B /* CaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73BC93FEB9429E19B23B5E29 /* CaptureView.swift */; };
 		4755C26A0BAF8D8F98E701AE /* PermissionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3209DBAABBCAFA02465832EF /* PermissionViews.swift */; };
+		4C862288D205DFF996DAC33C /* ReadingPreferencesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B9E081D5ECE532FB0F45C13 /* ReadingPreferencesView.swift */; };
 		5522E8F058903BAD34A782AE /* PermissionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43D3DCBF4D9A10F4303C922 /* PermissionCoordinator.swift */; };
 		5802ECF1F8EF845155DFD2C4 /* Tag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76C21DFC46974BFDA55F2506 /* Tag.swift */; };
 		5E37CEDE27F2B3C18154E873 /* AuthModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3BD15B7D499E6E1E88A3232 /* AuthModels.swift */; };
 		62B3E429A88D8775DCFA5CB6 /* ChatMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37B602EDB986B9E9A44D794F /* ChatMessage.swift */; };
+		62FCE140BF7B6008E2D2269C /* Marked in Resources */ = {isa = PBXBuildFile; fileRef = 35B351CD425890A00881FF5A /* Marked */; };
 		65AD1E945DF9261DF7353C04 /* NewLoreConfigSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22EE3101A64438BCED0107F8 /* NewLoreConfigSheet.swift */; };
 		67B75806CAC5C949D5DA3D54 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F84A6A953D9085E34489D38F /* UpdateChecker.swift */; };
 		68BAB25C8B39A2379ACB02CC /* NewLoreModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05E042B723C124B7859F6C5F /* NewLoreModels.swift */; };
 		6AE477980D253F7C5E90C276 /* FloatingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4CA362CA9A0DEF17406F4EB /* FloatingPanel.swift */; };
+		6FF8F7CF0E271289CC39675D /* ReadingTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC207BFC3EF773710EC3B21 /* ReadingTheme.swift */; };
 		71EEC1DDB69116CF9E39ED4C /* NoteDragPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83FCC5C0224750CD7B2821EC /* NoteDragPayload.swift */; };
+		74EF681F77ED2E114DACFBAD /* ReadingStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11164A3C5805391BDE55E2E3 /* ReadingStyle.swift */; };
 		7CF50FFB10637FD5F8ABB002 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA82DDB2655E511C2CDC7FA2 /* APIModels.swift */; };
 		7F51EFC3A41E980A9208DA89 /* NewLoreReportListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BC21B5D1B84C2D44EB0B7A2 /* NewLoreReportListView.swift */; };
 		A80FEA9ED8D0B7507FDBDB46 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A147139B5F8A558D8AB007CC /* APIClient.swift */; };
@@ -73,6 +77,7 @@
 		0F652DB919B58BC615BE4B57 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0F6CBFD41C45C7C402AC49F9 /* ToolActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolActivityView.swift; sourceTree = "<group>"; };
 		1079E75DF4BD08C37A84A968 /* Note.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Note.swift; sourceTree = "<group>"; };
+		11164A3C5805391BDE55E2E3 /* ReadingStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingStyle.swift; sourceTree = "<group>"; };
 		130B5BBA5A1DD8DA162CE49D /* NotePaginationStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotePaginationStateTests.swift; sourceTree = "<group>"; };
 		14E6C7017395B182C0EB0733 /* SyncQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncQueue.swift; sourceTree = "<group>"; };
 		1CAE42C45E7C1F386B7D82FD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -83,11 +88,14 @@
 		2BCCCC76ED5579DC573ABA62 /* MainSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainSidebar.swift; sourceTree = "<group>"; };
 		3209DBAABBCAFA02465832EF /* PermissionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionViews.swift; sourceTree = "<group>"; };
 		334A05E1B66ADF7D18635A54 /* FarViewModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FarViewModels.swift; sourceTree = "<group>"; };
+		35B351CD425890A00881FF5A /* Marked */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Marked; path = NoteOne/Resources/Marked; sourceTree = SOURCE_ROOT; };
 		360D5A020C7F30B4B7438015 /* NoteOneTests_macOS.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NoteOneTests_macOS.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		37B602EDB986B9E9A44D794F /* ChatMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessage.swift; sourceTree = "<group>"; };
+		3AC207BFC3EF773710EC3B21 /* ReadingTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingTheme.swift; sourceTree = "<group>"; };
 		41D0A97460BE3D35B5B5E39C /* NoteListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteListView.swift; sourceTree = "<group>"; };
 		490BB48DEEA279237A8A473B /* NoteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDetailView.swift; sourceTree = "<group>"; };
 		4B77746A832C5AD81D4B8D38 /* NotePaginationState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotePaginationState.swift; sourceTree = "<group>"; };
+		4B9E081D5ECE532FB0F45C13 /* ReadingPreferencesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingPreferencesView.swift; sourceTree = "<group>"; };
 		4E61FD3FD2B408D9A8D7D8E0 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		4E875B6C24D11D9C0898293C /* MainSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainSplitView.swift; sourceTree = "<group>"; };
 		5AD7C4D83F4151F51D8674B8 /* NewLoreReportDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewLoreReportDetailView.swift; sourceTree = "<group>"; };
@@ -158,6 +166,8 @@
 		8CADC88D790A56BE0932F797 /* Theme */ = {
 			isa = PBXGroup;
 			children = (
+				11164A3C5805391BDE55E2E3 /* ReadingStyle.swift */,
+				3AC207BFC3EF773710EC3B21 /* ReadingTheme.swift */,
 				82FA9FA28AD13D36EB22561F /* Theme.swift */,
 			);
 			path = Theme;
@@ -166,6 +176,7 @@
 		AA1BAFAF4995D3CB20DDED4F = {
 			isa = PBXGroup;
 			children = (
+				35B351CD425890A00881FF5A /* Marked */,
 				11439189A43A19521B5D2310 /* NoteOneTests */,
 				CB0579F5E448CB083149806D /* Resources */,
 				B019C8BB961E3CA86E10EBC6 /* Sources */,
@@ -239,6 +250,7 @@
 				04E851A2481E24C52DA0DF93 /* HotkeyRecorderField.swift */,
 				22EE3101A64438BCED0107F8 /* NewLoreConfigSheet.swift */,
 				3209DBAABBCAFA02465832EF /* PermissionViews.swift */,
+				4B9E081D5ECE532FB0F45C13 /* ReadingPreferencesView.swift */,
 				22B779E3EEA5B5ACB09EF434 /* WechatConfigSheet.swift */,
 			);
 			path = Settings;
@@ -343,6 +355,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0AA0F4266BC3B6F6B8F1B814 /* Assets.xcassets in Resources */,
+				62FCE140BF7B6008E2D2269C /* Marked in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -392,6 +405,9 @@
 				339AF008D8024E6745D78291 /* NottyView.swift in Sources */,
 				5522E8F058903BAD34A782AE /* PermissionCoordinator.swift in Sources */,
 				4755C26A0BAF8D8F98E701AE /* PermissionViews.swift in Sources */,
+				4C862288D205DFF996DAC33C /* ReadingPreferencesView.swift in Sources */,
+				74EF681F77ED2E114DACFBAD /* ReadingStyle.swift in Sources */,
+				6FF8F7CF0E271289CC39675D /* ReadingTheme.swift in Sources */,
 				BE542556499CAE7E9BEB758B /* ReportScheduler.swift in Sources */,
 				DC616C076ECDAADD95034C6C /* ReportsView.swift in Sources */,
 				F070D55A3185B32FAF7835FA /* ServerLauncher.swift in Sources */,
@@ -490,13 +506,13 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				INFOPLIST_FILE = NoteOne/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.noteone.app;
 				PRODUCT_NAME = NoteOne;
 				SDKROOT = macosx;
@@ -584,13 +600,13 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				INFOPLIST_FILE = NoteOne/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.noteone.app;
 				PRODUCT_NAME = NoteOne;
 				SDKROOT = macosx;

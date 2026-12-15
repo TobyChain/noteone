@@ -12,7 +12,7 @@ enum NoteStatus: String, Codable, Sendable {
     case failed
 }
 
-struct Note: Codable, Identifiable, Sendable {
+struct Note: Codable, Identifiable, Equatable, Sendable {
     let id: String
     var contentType: ContentType
     var title: String?
@@ -29,7 +29,7 @@ struct Note: Codable, Identifiable, Sendable {
     var updatedAt: Date
 }
 
-struct NoteTag: Codable, Sendable {
+struct NoteTag: Codable, Equatable, Sendable {
     let tagId: String
     let name: String
     let dimension: String

@@ -40,6 +40,8 @@ struct SettingsView: View {
     @State private var llmTestResult: String?
     @State private var llmTestError = false
 
+    @State private var showReadingPreferences = false
+    @AppStorage("readingTheme") private var currentReaderTheme = ReadingTheme.automatic
     @State private var showNewLoreConfig = false
     @State private var showWechatConfig = false
     @State private var wechatHealth: WechatHealthResponse?
@@ -267,14 +269,27 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         Section {
-            Picker(L("主题", "Theme"), selection: $selectedTheme) {
+            Picker(L("应用主题", "App Theme"), selection: $selectedTheme) {
                 ForEach(AppTheme.allCases, id: \.rawValue) { t in
                     Text(t.label).tag(t.rawValue)
                 }
             }
             .pickerStyle(.segmented)
+            Button {
+                showReadingPreferences = true
+            } label: {
+                HStack {
+                    Text(L("阅读主题与排版", "Reading Theme & Typography"))
+                    Spacer()
+                    Text(currentReaderTheme.label).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showReadingPreferences) { ReadingPreferencesView() }
         } header: {
-            Label(L("外观", "Appearance"), systemImage: "paintbrush")
+            Label(L("外观与阅读", "Appearance & Reading"), systemImage: "paintbrush")
                 .sectionHeaderStyle()
         }
     }

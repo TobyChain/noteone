@@ -2,7 +2,6 @@ import SwiftUI
 
 struct NoteDetailView: View {
     let noteId: String
-    let initialNote: Note?
     @State private var note: Note?
     @State private var isEditing = false
     @State private var editTitle = ""
@@ -10,12 +9,11 @@ struct NoteDetailView: View {
     @State private var mdPreviewMode = false
     @State private var showDeleteConfirm = false
     @State private var isDeleted = false
-    @State private var pollTimer: Timer?
+    @State private var isSaving = false
     @State private var errorMessage: String?
 
     init(noteId: String, initialNote: Note? = nil) {
         self.noteId = noteId
-        self.initialNote = initialNote
         _note = State(initialValue: initialNote)
     }
 
@@ -50,9 +48,20 @@ struct NoteDetailView: View {
                 ProgressView(L("加载中...", "Loading..."))
             }
         }
+        .disabled(isSaving)
+        .safeAreaInset(edge: .top) {
+            if note != nil, let errorMessage {
+                InlineErrorBanner(message: errorMessage, retryTitle: L("关闭", "Dismiss")) {
+                    self.errorMessage = nil
+                }
+            }
+        }
         .toolbar {
             if let note, !isDeleted {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    if note.contentType == .md && (!isEditing || mdPreviewMode) {
+                        ReadingThemeMenu()
+                    }
                     if note.status == .trashed {
                         Button { restoreNote() } label: {
                             Image(systemName: "arrow.uturn.backward")
@@ -63,9 +72,12 @@ struct NoteDetailView: View {
                             Toggle(L("预览", "Preview"), isOn: $mdPreviewMode)
                                 .toggleStyle(.button)
                         }
-                        Button(L("取消", "Cancel")) { isEditing = false }
-                        Button(L("保存", "Save")) { saveEdit() }
+                        Button(L("取消", "Cancel")) { isEditing = false; errorMessage = nil }
+                            .disabled(isSaving)
+                        Button(isSaving ? L("保存中…", "Saving…") : L("保存", "Save")) { saveEdit() }
+                            .keyboardShortcut("s", modifiers: .command)
                             .buttonStyle(.borderedProminent)
+                            .disabled(isSaving)
                     } else if note.contentType != .html {
                         Button { startEditing() } label: {
                             Image(systemName: "pencil")
@@ -92,16 +104,19 @@ struct NoteDetailView: View {
         } message: {
             Text(L("笔记将在 30 天后自动清理，期间可随时恢复", "The note will be auto-cleaned in 30 days. You can restore it anytime during this period."))
         }
-        .onChange(of: noteId) {
-            // Identity is stable across selections now (no .id()), so explicitly swap to the
-            // newly-selected note instantly and reset transient UI — no teardown/rebuild.
-            note = initialNote
-            isEditing = false
-            isDeleted = false
-            stopPolling()
+        .task { await loadNote() }
+        .task(id: shouldPoll) {
+            while shouldPoll && !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                    let updated = try await APIClient.shared.getNote(id: noteId)
+                    guard !Task.isCancelled, shouldPoll else { return }
+                    note = updated
+                } catch {
+                    if Task.isCancelled { return }
+                }
+            }
         }
-        .task(id: noteId) { await loadNote() }
-        .onDisappear { stopPolling() }
     }
 
     // MARK: - HTML note view (read-only WKWebView)
@@ -121,7 +136,7 @@ struct NoteDetailView: View {
             }
             .padding()
             Divider()
-            NewLoreWebView(htmlContent: note.content) { _ in }
+            NewLoreWebView(htmlContent: note.content, format: .externalHTML)
             Divider()
             MetaSection(note: note)
                 .padding()
@@ -147,7 +162,10 @@ struct NoteDetailView: View {
                 .padding()
                 Divider()
                 if mdPreviewMode {
-                    NewLoreWebView(htmlContent: MarkdownRenderer.render(markdown: editContent, title: editTitle)) { _ in }
+                    GeometryReader { bounds in
+                        NewLoreWebView(htmlContent: editContent, format: .markdown)
+                            .frame(width: bounds.size.width, height: bounds.size.height)
+                    }
                 } else {
                     TextEditor(text: $editContent)
                         .font(.body)
@@ -156,15 +174,19 @@ struct NoteDetailView: View {
                         .padding()
                 }
             } else {
-                HStack {
-                    Text(note.title ?? L("无标题", "Untitled"))
+                if let title = note.title, !title.isEmpty,
+                   !note.content.hasPrefix("# " + title + "\n"), !note.content.hasPrefix("## " + title + "\n") {
+                    Text(title)
                         .font(.title2)
                         .foregroundStyle(Color.ink)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                    Divider()
                 }
-                .padding()
-                Divider()
-                NewLoreWebView(htmlContent: MarkdownRenderer.render(markdown: note.content, title: note.title)) { _ in }
+                GeometryReader { bounds in
+                    NewLoreWebView(htmlContent: note.content, format: .markdown)
+                        .frame(width: bounds.size.width, height: bounds.size.height)
+                }
                 Divider()
                 MetaSection(note: note)
                     .padding()
@@ -282,13 +304,10 @@ struct NoteDetailView: View {
         for paragraph in paragraphs {
             let trimmed = paragraph.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
-            if trimmed.count <= maxLen {
-                chunks.append(ContentChunk(id: idx, text: trimmed)); idx += 1
-                continue
-            }
             var remainder = Substring(trimmed)
-            while remainder.count > maxLen {
-                let limit = remainder.index(remainder.startIndex, offsetBy: maxLen)
+            // Walk only the next chunk. Counting the entire suffix each time was quadratic.
+            while let limit = remainder.index(remainder.startIndex, offsetBy: maxLen, limitedBy: remainder.endIndex),
+                  limit < remainder.endIndex {
                 let splitAt = remainder[..<limit].lastIndex(of: " ")
                     ?? remainder[..<limit].lastIndex(of: "\n")
                     ?? limit
@@ -310,13 +329,18 @@ struct NoteDetailView: View {
         isEditing = true
     }
 
+    /// Save a single immutable draft even if selection changes during the request.
     private func saveEdit() {
-        guard let note else { return }
+        guard let note, !isSaving else { return }
+        isSaving = true
+        errorMessage = nil
         let newTitle = editTitle.isEmpty ? nil : editTitle
-        Task {
+        let newContent = editContent
+        Task { @MainActor in
+            defer { isSaving = false }
             do {
                 let updated = try await APIClient.shared.updateNote(
-                    id: note.id, title: newTitle, content: editContent
+                    id: note.id, title: newTitle, content: newContent
                 )
                 await MainActor.run {
                     self.note = updated
@@ -365,7 +389,6 @@ struct NoteDetailView: View {
                 let retried = try await APIClient.shared.retryNote(id: noteId)
                 await MainActor.run {
                     note = retried
-                    if retried.status == .pendingAi { startPolling() }
                     NotificationCenter.default.post(name: .noteCreated, object: nil)
                 }
             } catch {
@@ -388,41 +411,19 @@ struct NoteDetailView: View {
         }
     }
 
+    private var shouldPoll: Bool {
+        note?.status == .pendingAi && !isDeleted && !isEditing
+    }
+
+    /// The list already supplies the full note for normal selections.
     private func loadNote() async {
-        // Make sure we're showing the selected note (covers first load and the nil case).
-        if note?.id != noteId { note = initialNote }
-        // The note list already carries full note data, so skip a network round-trip on every
-        // switch — only fetch when we genuinely have nothing to show.
-        if note == nil {
-            do {
-                note = try await APIClient.shared.getNote(id: noteId)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+        guard note == nil else { return }
+        do {
+            let loaded = try await APIClient.shared.getNote(id: noteId)
+            if !Task.isCancelled { note = loaded }
+        } catch {
+            if !Task.isCancelled { errorMessage = error.localizedDescription }
         }
-        if note?.status == .pendingAi {
-            startPolling()
-        }
-    }
-
-    private func startPolling() {
-        stopPolling()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-            Task { @MainActor in
-                do {
-                    let updated = try await APIClient.shared.getNote(id: noteId)
-                    note = updated
-                    if updated.status != .pendingAi {
-                        stopPolling()
-                    }
-                } catch {}
-            }
-        }
-    }
-
-    private func stopPolling() {
-        pollTimer?.invalidate()
-        pollTimer = nil
     }
 }
 
